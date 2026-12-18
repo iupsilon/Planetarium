@@ -5,6 +5,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { SolarSystem } from './solarSystem';
 
+const MAX_VIEW_DISTANCE = 40000;
+
 interface Tween {
   t0: number;
   dur: number;
@@ -20,7 +22,7 @@ export class CameraController {
   freeFly = false;
   private detached = false;
   private tween: Tween | null = null;
-  private prevFocusPos = new THREE.Vector3();
+  private originPos = new THREE.Vector3();
   private keys = new Set<string>();
   private yaw = 0;
   private pitch = 0;
@@ -44,7 +46,7 @@ export class CameraController {
     this.controls.panSpeed = 0.8;
     this.controls.screenSpacePanning = true;
     this.controls.minDistance = 0.001;
-    this.controls.maxDistance = 9000;
+    this.controls.maxDistance = MAX_VIEW_DISTANCE;
     this.controls.enablePan = true;
     this.camera.position.set(-380, 260, 620);
     this.controls.target.set(0, 0, 0);
@@ -53,14 +55,10 @@ export class CameraController {
     this.controls.addEventListener('start', () => {
       if (!this.tween) return;
       const tw = this.tween;
-      const node = this.system.nodes.get(this.focusId);
       this.tween = null;
-      if (node) {
-        this.camera.position.copy(node.pos).addScaledVector(tw.dir, tw.dist);
-        this.controls.target.copy(node.pos);
-        this.prevFocusPos.copy(node.pos);
-        this.controls.update();
-      }
+      this.camera.position.copy(tw.dir).multiplyScalar(tw.dist);
+      this.controls.target.set(0, 0, 0);
+      this.controls.update();
     });
 
     this.onFreeFlyChange = opts.onFreeFlyChange;
@@ -78,84 +76,124 @@ export class CameraController {
     this.onClickFocus = cb;
   }
 
+  /** Origine del floating origin: le posizioni di rendering sono relative a questo punto. */
+  getOrigin(): THREE.Vector3 {
+    return this.originPos;
+  }
+
   /** Focalizza un corpo con transizione fluida. */
   focus(id: string, instant = false): void {
     const node = this.system.nodes.get(id);
     if (!node) return;
     if (this.freeFly) this.setFreeFly(false);
+    const oldCamAbs = this.originPos.clone().add(this.camera.position);
+    const oldTargetAbs = this.originPos.clone().add(this.controls.target);
     this.focusId = id;
     this.detached = false;
     this.system.setFocused(id);
+    this.originPos.copy(node.pos);
 
-    const dir = this.camera.position.clone().sub(this.controls.target);
+    const dir = oldCamAbs.clone().sub(oldTargetAbs);
     if (dir.lengthSq() < 1e-12) dir.set(0.4, 0.35, 1);
     dir.normalize();
 
     const kindMul = node.def.kind === 'star' ? 4.8 : node.def.kind === 'moon' ? 5.5 : 4.4;
     const dist = Math.max(node.radius * kindMul, node.radius + 1e-5);
     this.controls.minDistance = node.radius * 1.12;
-    this.controls.maxDistance = Math.max(node.radius * 4000, 2000);
-    
+    this.controls.maxDistance = MAX_VIEW_DISTANCE;
+
     if (instant) {
       this.tween = null;
-      this.camera.position.copy(node.pos).addScaledVector(dir, dist);
-      this.controls.target.copy(node.pos);
+      this.camera.position.copy(dir).multiplyScalar(dist);
+      this.controls.target.set(0, 0, 0);
       this.controls.update();
-      this.prevFocusPos.copy(node.pos);
       return;
     }
     this.tween = {
       t0: performance.now(),
       dur: 900,
-      camFrom: this.camera.position.clone(),
-      targetFrom: this.controls.target.clone(),
+      camFrom: oldCamAbs.clone().sub(this.originPos),
+      targetFrom: oldTargetAbs.clone().sub(this.originPos),
       dir,
       dist,
     };
-    this.prevFocusPos.copy(node.pos);
+  }
+
+  /** Raggio massimo della scena (orbite campionate e corpi correnti). */
+  private systemRadius(): number {
+    let maxR = 0;
+    for (const node of this.system.nodes.values()) {
+      if (node.def.kind === 'moon' || node.def.kind === 'star') continue;
+      maxR = Math.max(maxR, node.pos.length() + node.radius);
+      const line = node.orbitLine;
+      if (!line) continue;
+      const attr = line.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+      if (!attr) continue;
+      for (let i = 0; i < attr.count; i++) {
+        const r = Math.hypot(attr.getX(i), attr.getY(i), attr.getZ(i));
+        if (r > maxR) maxR = r;
+      }
+    }
+    return maxR;
+  }
+
+  /** Distanza camera che inquadra l'intero sistema nella scala corrente. */
+  private systemViewDistance(): number {
+    const radius = this.systemRadius();
+    if (!(radius > 0)) return 760;
+    const vHalf = THREE.MathUtils.degToRad(this.camera.fov / 2);
+    const hHalf = Math.atan(Math.tan(vHalf) * this.camera.aspect);
+    return (radius / Math.sin(Math.min(vHalf, hHalf))) * 1.08;
   }
 
   /** Riporta la vista al sistema solare (fuoco sul Sole, distanza ampia). */
   resetView(): void {
+    if (this.freeFly) this.setFreeFly(false);
     const sun = this.system.nodes.get('sun')!;
+    const oldCamAbs = this.originPos.clone().add(this.camera.position);
+    const oldTargetAbs = this.originPos.clone().add(this.controls.target);
     this.focusId = 'sun';
     this.detached = false;
     this.system.setFocused('sun');
+    this.originPos.copy(sun.pos);
     this.controls.minDistance = sun.radius * 1.12;
-    this.controls.maxDistance = 9000;
+    this.controls.maxDistance = MAX_VIEW_DISTANCE;
     const dir = new THREE.Vector3(0.45, 0.5, 1).normalize();
     this.tween = {
       t0: performance.now(),
       dur: 900,
-      camFrom: this.camera.position.clone(),
-      targetFrom: this.controls.target.clone(),
+      camFrom: oldCamAbs.clone().sub(this.originPos),
+      targetFrom: oldTargetAbs.clone().sub(this.originPos),
       dir,
-      dist: 760,
+      dist: this.systemViewDistance(),
     };
   }
 
   setFreeFly(on: boolean): void {
     if (on === this.freeFly) return;
     this.freeFly = on;
+    const node = this.system.nodes.get(this.focusId)!;
+    const absCam = this.originPos.clone().add(this.camera.position);
     if (on) {
       this.tween = null;
+      this.originPos.copy(node.pos);
+      this.camera.position.copy(absCam).sub(this.originPos);
       this.controls.enabled = false;
       const e = new THREE.Euler().setFromQuaternion(this.camera.quaternion, 'YXZ');
       this.yaw = e.y;
       this.pitch = e.x;
-      const node = this.system.nodes.get(this.focusId)!;
-      this.prevFocusPos.copy(node.pos);
     } else {
+      this.originPos.copy(node.pos);
+      this.camera.position.copy(absCam).sub(this.originPos);
+      this.controls.target.set(0, 0, 0);
       this.controls.enabled = true;
-      const node = this.system.nodes.get(this.focusId)!;
-      this.controls.target.copy(node.pos);
-      this.prevFocusPos.copy(node.pos);
     }
     this.onFreeFlyChange?.(on);
   }
 
   private bindFreeFly(): void {
     window.addEventListener('keydown', (ev) => {
+      if (ev.repeat) return;
       if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLSelectElement) return;
       this.keys.add(ev.code);
       if (ev.code === 'Escape' && this.freeFly) {
@@ -222,7 +260,8 @@ export class CameraController {
         ev.preventDefault();
         const node = this.system.nodes.get(this.focusId)!;
         const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
-        const baseDist = Math.max(this.camera.position.distanceTo(node.pos), node.radius * 2);
+        const nodeRel = new THREE.Vector3().copy(node.pos).sub(this.originPos);
+        const baseDist = Math.max(this.camera.position.distanceTo(nodeRel), node.radius * 2);
         const step = -Math.sign(ev.deltaY) * Math.max(0.01, baseDist * 0.12);
         this.camera.position.addScaledVector(forward, step);
       },
@@ -252,6 +291,7 @@ export class CameraController {
     const node = this.system.nodes.get(this.focusId);
     if (!node) return;
     this.controls.minDistance = node.radius * 1.12;
+    this.controls.maxDistance = MAX_VIEW_DISTANCE;
     this.tween = null;
   }
 
@@ -272,39 +312,40 @@ export class CameraController {
       if (this.keys.has('KeyQ')) dir.sub(up);
       if (dir.lengthSq() > 0) {
         dir.normalize();
-        const dist = Math.max(this.camera.position.distanceTo(node.pos), node.radius * 3);
+        const nodeRel = new THREE.Vector3().copy(node.pos).sub(this.originPos);
+        const dist = Math.max(this.camera.position.distanceTo(nodeRel), node.radius * 3);
         const speed = Math.max(0.02, dist * 0.75) * (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 4 : 1);
         this.camera.position.addScaledVector(dir, (speed * dtMs) / 1000);
       }
-      this.prevFocusPos.copy(node.pos);
       return;
     }
+
+    // insegui il corpo finché la vista non viene staccata con il pan libero:
+    // l'origine di rendering segue il fuoco, la camera resta relativa ad esso.
+    const prevOrigin = this.originPos.clone();
+    if (!this.detached) this.originPos.copy(node.pos);
+    const deltaOrigin = this.originPos.clone().sub(prevOrigin);
 
     const now = performance.now();
     if (this.tween) {
       const tw = this.tween;
+      // Mantieni l'inizio della transizione fisso nello spazio assoluto mentre l'origine si sposta.
+      tw.camFrom.sub(deltaOrigin);
+      tw.targetFrom.sub(deltaOrigin);
       const raw = tw.dur <= 0 ? 1 : Math.min(1, (now - tw.t0) / tw.dur);
       const e = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2;
-      const goal = node.pos.clone().addScaledVector(tw.dir, tw.dist);
+      const goal = tw.dir.clone().multiplyScalar(tw.dist);
       this.camera.position.lerpVectors(tw.camFrom, goal, e);
-      this.controls.target.lerpVectors(tw.targetFrom, node.pos, e);
+      this.controls.target.lerpVectors(tw.targetFrom, new THREE.Vector3(), e);
       if (raw >= 1) {
         this.tween = null;
         this.camera.position.copy(goal);
-        this.controls.target.copy(node.pos);
+        this.controls.target.set(0, 0, 0);
       }
-      this.prevFocusPos.copy(node.pos);
       this.controls.update();
       return;
     }
 
-    // insegui il corpo finché la vista non viene staccata con il pan libero
-    if (!this.detached) {
-      const delta = node.pos.clone().sub(this.prevFocusPos);
-      this.camera.position.add(delta);
-      this.controls.target.add(delta);
-    }
-    this.prevFocusPos.copy(node.pos);
     this.controls.update();
   }
 }

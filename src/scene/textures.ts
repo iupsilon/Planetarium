@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /** Genera una texture procedurale di ripiego (nessuna rete). */
-function proceduralTexture(color: string, seed = 1): THREE.Texture {
+function proceduralTexture(color: string, seed = 1, alpha = 1, noise = true): THREE.Texture {
   const w = 512;
   const h = 256;
   const canvas = document.createElement('canvas');
@@ -16,11 +16,15 @@ function proceduralTexture(color: string, seed = 1): THREE.Texture {
     s = (s * 9301 + 49297) % 233280;
     return s / 233280;
   };
+  const a = Math.round(255 * Math.max(0, Math.min(1, alpha)));
   for (let i = 0; i < img.data.length; i += 4) {
-    const n = (rnd() - 0.5) * 40;
-    img.data[i] = Math.max(0, Math.min(255, img.data[i] + n));
-    img.data[i + 1] = Math.max(0, Math.min(255, img.data[i + 1] + n * 0.9));
-    img.data[i + 2] = Math.max(0, Math.min(255, img.data[i + 2] + n * 0.8));
+    if (noise) {
+      const n = (rnd() - 0.5) * 40;
+      img.data[i] = Math.max(0, Math.min(255, img.data[i] + n));
+      img.data[i + 1] = Math.max(0, Math.min(255, img.data[i + 1] + n * 0.9));
+      img.data[i + 2] = Math.max(0, Math.min(255, img.data[i + 2] + n * 0.8));
+    }
+    img.data[i + 3] = a;
   }
   ctx.putImageData(img, 0, 0);
   const tex = new THREE.CanvasTexture(canvas);
@@ -37,6 +41,10 @@ export interface TextureRequest {
   linear?: boolean;
   /** colore di ripiego se il download fallisce */
   fallbackColor?: string;
+  /** opacita' di ripiego (default 1) */
+  fallbackAlpha?: number;
+  /** rumore procedurale nel ripiego (default true) */
+  fallbackNoise?: boolean;
 }
 
 export class TextureSet {
@@ -75,7 +83,17 @@ export async function loadTextures(
         tex.needsUpdate = true;
         set.set(req.file, tex);
       } catch {
-        const fb = proceduralTexture(req.fallbackColor ?? '#8a8a8a', req.file.length);
+        const fb = proceduralTexture(
+          req.fallbackColor ?? '#8a8a8a',
+          req.file.length,
+          req.fallbackAlpha ?? 1,
+          req.fallbackNoise ?? true,
+        );
+        fb.colorSpace = req.linear ? THREE.NoColorSpace : THREE.SRGBColorSpace;
+        fb.anisotropy = maxAniso;
+        fb.wrapS = THREE.RepeatWrapping;
+        fb.wrapT = THREE.ClampToEdgeWrapping;
+        fb.needsUpdate = true;
         set.set(req.file, fb);
       } finally {
         done++;

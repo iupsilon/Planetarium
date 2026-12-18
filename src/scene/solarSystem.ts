@@ -3,11 +3,10 @@
 import * as THREE from 'three';
 import { BODIES, getBody, type BodyDef } from '../core/bodies';
 import {
-  bodyHelioEqj,
   earthIlluminationFromMoon,
+  ephemerisSnapshot,
   gmstRadians,
   moonIllumination,
-  moonOffsetEqj,
   sampleOrbitEqj,
   scale3,
   type Vec3,
@@ -48,12 +47,15 @@ export interface BodyNode {
   mesh: THREE.Mesh;
   material: THREE.ShaderMaterial;
   radius: number;
-  pos: THREE.Vector3; // posizione di scena corrente
+  pos: THREE.Vector3; // posizione di scena corrente (eliocentrica, unità scena)
+  renderPos: THREE.Vector3; // posizione relativa al floating origin per il rendering
   helioEqjAU: Vec3;
   orbitLine?: THREE.Line;
   ringMesh?: THREE.Mesh;
   atmosphereMesh?: THREE.Mesh;
   tintQuat: THREE.Quaternion;
+  orbitEpochMs?: number;
+  orbitMode?: ScaleMode;
 }
 
 const ORBIT_COLORS: Record<string, number> = {
@@ -72,7 +74,10 @@ const ORBIT_COLORS: Record<string, number> = {
   haumea: 0xa6c9cc,
 };
 
-const ORBIT_SAMPLES = 220;
+const ORBIT_SAMPLES = 128;
+const MOON_ORBIT_SAMPLES = 72;
+const PLANET_ORBIT_REFRESH_DAYS = 36525; // 100 anni: l'ellisse varia in modo trascurabile
+const MOON_ORBIT_REFRESH_DAYS = 0.5;
 
 export class SolarSystem {
   readonly scene = new THREE.Scene();
@@ -86,6 +91,8 @@ export class SolarSystem {
   private sunGlow: THREE.Sprite;
   private orbitEpochMs = 0;
   private orbitWallMs = 0;
+  private orbitCursor = 0;
+  private orbitPending = false;
   private sphereGeo = new THREE.SphereGeometry(1, 64, 48);
 
   constructor(
@@ -119,7 +126,7 @@ export class SolarSystem {
       const u = rnd() * 2 - 1;
       const th = rnd() * Math.PI * 2;
       const r = Math.sqrt(1 - u * u);
-      const R = 16000;
+      const R = 50000;
       pos[i * 3] = Math.cos(th) * r * R;
       pos[i * 3 + 1] = u * R;
       pos[i * 3 + 2] = Math.sin(th) * r * R;
@@ -153,7 +160,7 @@ export class SolarSystem {
       transparent: true,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
-      depthTest: false,
+      depthTest: true,
       opacity: 0.85,
     });
     const sprite = new THREE.Sprite(mat);
@@ -227,22 +234,39 @@ export class SolarSystem {
         material,
         radius: 1,
         pos: new THREE.Vector3(),
+        renderPos: new THREE.Vector3(),
         helioEqjAU: { x: 0, y: 0, z: 0 },
         atmosphereMesh,
         ringMesh,
-        tintQuat: new THREE.Quaternion().setFromAxisAngle(
-          new THREE.Vector3(0, 0, 1),
-          ((def.obliquityDeg ?? 0) * Math.PI) / 180,
-        ),
+        tintQuat: this.poleQuaternion(def),
       };
       this.nodes.set(def.id, node);
       this.buildOrbitLine(node);
     }
   }
 
+  /** Quaternione che porta l'asse +Y locale sul polo nord IAU (RA/Dec J2000). */
+  private poleQuaternion(def: BodyDef): THREE.Quaternion {
+    if (def.poleRaDeg !== undefined && def.poleDecDeg !== undefined) {
+      const ra = (def.poleRaDeg * Math.PI) / 180;
+      const dec = (def.poleDecDeg * Math.PI) / 180;
+      const p = eqjToScene({
+        x: Math.cos(dec) * Math.cos(ra),
+        y: Math.cos(dec) * Math.sin(ra),
+        z: Math.sin(dec),
+      });
+      const pole = new THREE.Vector3(p.x, p.y, p.z).normalize();
+      return new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), pole);
+    }
+    return new THREE.Quaternion().setFromAxisAngle(
+      new THREE.Vector3(0, 0, 1),
+      ((def.obliquityDeg ?? 0) * Math.PI) / 180,
+    );
+  }
+
   private buildOrbitLine(node: BodyNode): void {
     if (node.def.kind === 'star') return;
-    const count = ORBIT_SAMPLES + 1;
+    const count = ORBIT_SAMPLES;
     const geo = new THREE.BufferGeometry();
     const arr = new Float32Array(count * 3);
     geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
@@ -279,7 +303,7 @@ export class SolarSystem {
           uNightMap: { value: this.textures.get('2k_earth_nightmap.jpg') },
           uCloudMap: { value: this.textures.get('2k_earth_clouds.jpg') },
           uSpecMap: { value: this.textures.get('2k_earth_specular_map.jpg') },
-          uSunPos: { value: new THREE.Vector3(0, 0, 0) },
+          uEarthPosReal: { value: new THREE.Vector3(1, 0, 0) },
           uMoonRelReal: { value: new THREE.Vector3(0, 0, 0) },
           uMoonRadiusReal: { value: 1737.4 / AU_KM },
           uEarthRadiusReal: { value: 6371 / AU_KM },
@@ -297,7 +321,7 @@ export class SolarSystem {
         uniforms: {
           uMap: { value: this.textures.get('2k_moon.jpg') },
           uTint: { value: new THREE.Color(1, 1, 1) },
-          uSunPos: { value: new THREE.Vector3(0, 0, 0) },
+          uMoonPosReal: { value: new THREE.Vector3(1, 0, 0) },
           uEarthRelReal: { value: new THREE.Vector3(0, 0, 0) },
           uEarthRadiusReal: { value: 6371 / AU_KM },
           uMoonRadiusReal: { value: 1737.4 / AU_KM },
@@ -314,10 +338,11 @@ export class SolarSystem {
         uHasMap: { value: hasTex ? 1 : 0 },
         uTint: { value: new THREE.Color(def.tint ?? '#ffffff') },
         uColor: { value: new THREE.Color(def.tint ?? '#888888') },
-        uSunPos: { value: new THREE.Vector3(0, 0, 0) },
+        uBodyPosReal: { value: new THREE.Vector3(1, 0, 0) },
+        uBodyRadiusReal: { value: def.radiusKm / AU_KM },
         uAmbient: { value: 0.02 },
-        uOccPos: { value: new THREE.Vector3(0, 0, 0) },
-        uOccRadius: { value: 0 },
+        uOccPosReal: { value: new THREE.Vector3(1, 0, 0) },
+        uOccRadiusReal: { value: 0 },
       },
     });
   }
@@ -347,15 +372,20 @@ export class SolarSystem {
   }
 
   setFocused(id: string): void {
-    this.focusedId = id;
+    if (this.focusedId !== id) {
+      this.focusedId = id;
+      this.orbitEpochMs = 0;
+    }
     this.updateOrbitVisibility();
   }
 
   setToggles(t: Partial<Pick<SolarSystem, 'showOrbits' | 'nightLightsOn' | 'cloudsOn' | 'moonLightOn'>>): void {
+    const prevOrbits = this.showOrbits;
     if (t.showOrbits !== undefined) this.showOrbits = t.showOrbits;
     if (t.nightLightsOn !== undefined) this.nightLightsOn = t.nightLightsOn;
     if (t.cloudsOn !== undefined) this.cloudsOn = t.cloudsOn;
     if (t.moonLightOn !== undefined) this.moonLightOn = t.moonLightOn;
+    if (this.showOrbits && !prevOrbits) this.orbitEpochMs = 0;
     this.updateOrbitVisibility();
   }
 
@@ -384,14 +414,16 @@ export class SolarSystem {
     const t = date.getTime();
     const earthNode = this.nodes.get('earth')!;
     const moonNode = this.nodes.get('moon')!;
-    const earthHelio = bodyHelioEqj('earth', date);
-    const moonRel = moonOffsetEqj(getBody('moon'), date);
+    const snap = ephemerisSnapshot(date);
+    const earthHelio = snap.helio.get('earth')!;
+    const moonRel = snap.moonOffsets.get('moon')!;
 
     // 1) posizioni reali (AU) per tutti i corpi
     for (const def of BODIES) {
       const node = this.nodes.get(def.id);
       if (!node) continue;
-      node.helioEqjAU = bodyHelioEqj(def.id, date);
+      const p = snap.helio.get(def.id);
+      if (p) node.helioEqjAU = p;
     }
 
     // 2) posizioni di scena
@@ -402,7 +434,7 @@ export class SolarSystem {
       if (def.kind === 'moon') {
         const parent = this.nodes.get(def.parent!)!;
         const off = displayMoonOffset(
-          moonOffsetEqj(def, date),
+          snap.moonOffsets.get(def.id)!,
           getBody(def.parent!).radiusKm,
           parent.radius,
           this.mode,
@@ -412,11 +444,6 @@ export class SolarSystem {
         p = displayHelio(node.helioEqjAU, this.mode);
       }
       node.pos.set(p.x, p.y, p.z);
-      node.group.position.copy(node.pos);
-      if (def.kind === 'moon' && node.orbitLine) {
-        // linea lunare in coordinate locali: segue il genitore ogni frame
-        node.orbitLine.position.copy(this.nodes.get(def.parent!)!.pos);
-      }
     }
 
     // 3) rotazioni e orientamenti
@@ -426,9 +453,6 @@ export class SolarSystem {
       if (def.id === 'earth') {
         node.mesh.quaternion.identity();
         node.mesh.rotateY(gmstRadians(date));
-        (node.mesh.material as THREE.ShaderMaterial).uniforms.uMoonRelReal.value.set(
-          ...eqjVec(eqjToScene(moonRel)),
-        );
       } else if (def.kind === 'moon' && def.parent) {
         // blocco mareale semplificato: la faccia u=0.5 (+X locale) guarda il genitore
         const parent = this.nodes.get(def.parent)!;
@@ -437,10 +461,7 @@ export class SolarSystem {
         node.mesh.quaternion.identity();
         node.mesh.rotateY(Math.atan2(-dz, dx));
       } else {
-        const spin =
-          def.rotationHours && def.kind !== 'star'
-            ? ((-(t / 3600000)) / def.rotationHours) * Math.PI * 2
-            : ((t / 3600000) / (def.rotationHours || 1)) * Math.PI * 2;
+        const spin = ((t / 3600000) / (def.rotationHours || 1)) * Math.PI * 2;
         const qSpin = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), spin);
         node.mesh.quaternion.copy(node.tintQuat).multiply(qSpin);
       }
@@ -448,27 +469,41 @@ export class SolarSystem {
 
     // 4) uniform specifici
     const earthMat = earthNode.material;
+    const earthReal = eqjToScene(earthNode.helioEqjAU);
+    (earthMat.uniforms.uEarthPosReal.value as THREE.Vector3).set(earthReal.x, earthReal.y, earthReal.z);
+    earthMat.uniforms.uMoonRelReal.value.set(...eqjVec(eqjToScene(moonRel)));
     earthMat.uniforms.uMoonLight.value = moonIllumination(earthHelio, moonRel);
     earthMat.uniforms.uMoonStrength.value = this.moonLightOn ? 1.0 : 0.0;
     earthMat.uniforms.uNightIntensity.value = this.nightLightsOn ? 1.0 : 0.0;
     earthMat.uniforms.uClouds.value = this.cloudsOn ? 1.0 : 0.0;
 
     const moonMat = moonNode.material;
+    const moonReal = eqjToScene(moonNode.helioEqjAU);
+    (moonMat.uniforms.uMoonPosReal.value as THREE.Vector3).set(moonReal.x, moonReal.y, moonReal.z);
     moonMat.uniforms.uEarthRelReal.value.set(...eqjVec(eqjToScene(scale3(moonRel, -1))));
     moonMat.uniforms.uEarthShine.value = this.moonLightOn
       ? earthIlluminationFromMoon(earthHelio, moonRel)
       : 0.0;
 
-    // ombra del genitore sulle lune (semplificata con geometria di scena)
+    // geometria reale per luci e ombre dei materiali planetari (pianeti, nani, lune)
     for (const def of BODIES) {
-      if (def.kind !== 'moon') continue;
       const node = this.nodes.get(def.id);
       if (!node) continue;
       const mat = node.material;
-      if (mat.uniforms.uOccPos) {
-        const parent = this.nodes.get(def.parent!)!;
-        (mat.uniforms.uOccPos.value as THREE.Vector3).copy(parent.pos);
-        mat.uniforms.uOccRadius.value = parent.radius;
+      if (mat.uniforms.uBodyPosReal) {
+        const p = eqjToScene(node.helioEqjAU);
+        (mat.uniforms.uBodyPosReal.value as THREE.Vector3).set(p.x, p.y, p.z);
+        mat.uniforms.uBodyRadiusReal.value = def.radiusKm / AU_KM;
+      }
+      if (mat.uniforms.uOccPosReal) {
+        if (def.kind === 'moon' && def.parent) {
+          const parent = this.nodes.get(def.parent)!;
+          const p = eqjToScene(parent.helioEqjAU);
+          (mat.uniforms.uOccPosReal.value as THREE.Vector3).set(p.x, p.y, p.z);
+          mat.uniforms.uOccRadiusReal.value = getBody(def.parent).radiusKm / AU_KM;
+        } else {
+          mat.uniforms.uOccRadiusReal.value = 0;
+        }
       }
     }
 
@@ -477,37 +512,87 @@ export class SolarSystem {
       if (!def.ring) continue;
       const node = this.nodes.get(def.id);
       if (!node || !node.ringMesh) continue;
-      const mat = node.ringMesh.material as THREE.ShaderMaterial;
-      (mat.uniforms.uPlanetCenter.value as THREE.Vector3).copy(node.pos);
       // anelli nel piano equatoriale del pianeta
       const qFlat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
       node.ringMesh.quaternion.copy(node.tintQuat).multiply(qFlat);
     }
 
-    // 5) atmosfera/glow
-    if (earthNode.atmosphereMesh) {
-      const mat = earthNode.atmosphereMesh.material as THREE.ShaderMaterial;
-      mat.uniforms.uSunPos.value.set(0, 0, 0);
-    }
-
     // 6) orbite (ricalcolo se il tempo simulato si è spostato abbastanza)
     this.orbitWallMs += dtMs;
-    const shiftedDays = Math.abs(t - this.orbitEpochMs) / 86400000;
-    // ricalcolo al massimo ~4 volte/s: a time-lapse estremi le orbite restano fluide
-    if (this.orbitEpochMs === 0 || (shiftedDays > 0.01 && this.orbitWallMs > 250)) {
-      this.rebuildOrbits(date);
-      this.orbitEpochMs = t;
-      this.orbitWallMs = 0;
+    if (this.showOrbits) {
+      const shiftedDays = Math.abs(t - this.orbitEpochMs) / 86400000;
+      // ricalcolo al massimo ~4 volte/s: a time-lapse estremi le orbite restano fluide
+      const due = this.orbitEpochMs === 0 || (shiftedDays > 0.01 && this.orbitWallMs > 250);
+      if (due) {
+        this.orbitEpochMs = t;
+        this.orbitWallMs = 0;
+      }
+      if (due || this.orbitPending) this.rebuildOrbits(date);
+    } else {
+      this.orbitPending = false;
     }
     this.updateOrbitVisibility();
   }
 
+  /**
+   * Applica il floating origin: gruppi, orbite, glow e uniform di scena
+   * vengono espressi rispetto a `origin` (coordinate eliocentriche di scena),
+   * così i corpi minuscoli restano precisi anche in scala reale.
+   */
+  applyViewOrigin(origin: Vec3): void {
+    const ox = origin.x;
+    const oy = origin.y;
+    const oz = origin.z;
+    for (const node of this.nodes.values()) {
+      node.renderPos.set(node.pos.x - ox, node.pos.y - oy, node.pos.z - oz);
+      node.group.position.copy(node.renderPos);
+      if (node.orbitLine) {
+        if (node.def.kind === 'moon') {
+          // linea lunare in coordinate locali: segue il genitore ogni frame
+          const parent = this.nodes.get(node.def.parent!)!;
+          node.orbitLine.position.set(parent.pos.x - ox, parent.pos.y - oy, parent.pos.z - oz);
+        } else if (node.def.kind !== 'star') {
+          node.orbitLine.position.set(-ox, -oy, -oz);
+        }
+      }
+    }
+    const sun = this.nodes.get('sun')!;
+    this.sunGlow.position.copy(sun.renderPos);
+    for (const node of this.nodes.values()) {
+      if (node.ringMesh) {
+        const mat = node.ringMesh.material as THREE.ShaderMaterial;
+        (mat.uniforms.uSunPos.value as THREE.Vector3).copy(sun.renderPos);
+        (mat.uniforms.uPlanetCenter.value as THREE.Vector3).copy(node.renderPos);
+      }
+      if (node.atmosphereMesh) {
+        const mat = node.atmosphereMesh.material as THREE.ShaderMaterial;
+        (mat.uniforms.uSunPos.value as THREE.Vector3).copy(sun.renderPos);
+      }
+    }
+  }
+
   private rebuildOrbits(date: Date): void {
-    for (const def of BODIES) {
+    const t = date.getTime();
+    const budgetMs = 4;
+    const start = performance.now();
+    let i = this.orbitCursor;
+    for (let count = 0; count < BODIES.length; count++, i = (i + 1) % BODIES.length) {
+      const def = BODIES[i];
       if (def.kind === 'star') continue;
       const node = this.nodes.get(def.id);
-      if (!node || !node.orbitLine) continue;
-      const pts = sampleOrbitEqj(def, date, ORBIT_SAMPLES);
+      if (!node || !node.orbitLine || !node.orbitLine.visible) continue;
+      const refreshMs =
+        def.model === 'kepler'
+          ? Infinity
+          : (def.kind === 'moon' ? MOON_ORBIT_REFRESH_DAYS : PLANET_ORBIT_REFRESH_DAYS) * 86400000;
+      const needs =
+        node.orbitMode !== this.mode ||
+        node.orbitEpochMs === undefined ||
+        Math.abs(t - node.orbitEpochMs) > refreshMs;
+      if (!needs) continue;
+
+      const samples = def.kind === 'moon' ? MOON_ORBIT_SAMPLES : ORBIT_SAMPLES;
+      const pts = sampleOrbitEqj(def, date, samples);
       const attr = node.orbitLine.geometry.getAttribute('position') as THREE.BufferAttribute;
       const n = Math.min(pts.length, attr.count);
       const arr = attr.array as Float32Array;
@@ -527,14 +612,25 @@ export class SolarSystem {
         arr[k * 3 + 2] = p.z;
       }
       for (let k = n; k < attr.count; k++) {
-        arr[k * 3] = arr[(n - 1) * 3];
-        arr[k * 3 + 1] = arr[(n - 1) * 3 + 1];
-        arr[k * 3 + 2] = arr[(n - 1) * 3 + 2];
+        arr[k * 3] = n > 0 ? arr[(n - 1) * 3] : 0;
+        arr[k * 3 + 1] = n > 0 ? arr[(n - 1) * 3 + 1] : 0;
+        arr[k * 3 + 2] = n > 0 ? arr[(n - 1) * 3 + 2] : 0;
       }
       attr.needsUpdate = true;
-      node.orbitLine.geometry.setDrawRange(0, Math.max(1, n));
-      node.orbitLine.geometry.computeBoundingSphere();
+      node.orbitLine.geometry.setDrawRange(0, n);
+      if (n > 0) node.orbitLine.geometry.computeBoundingSphere();
+      node.orbitEpochMs = t;
+      node.orbitMode = this.mode;
+
+      // Ricalcolo a tempo: al massimo un'orbita pesante per frame, il resto prosegue.
+      if (performance.now() - start > budgetMs) {
+        this.orbitCursor = (i + 1) % BODIES.length;
+        this.orbitPending = true;
+        return;
+      }
     }
+    this.orbitCursor = 0;
+    this.orbitPending = false;
   }
 }
 

@@ -54,6 +54,8 @@ export const BODIES: BodyDef[] = [
     model: 'astronomy',
     rotationHours: 609.12,
     obliquityDeg: 7.25,
+    poleRaDeg: 286.13,
+    poleDecDeg: 63.87,
   },
   {
     id: 'mercury',
@@ -64,6 +66,8 @@ export const BODIES: BodyDef[] = [
     model: 'astronomy',
     rotationHours: 1407.6,
     obliquityDeg: 0.034,
+    poleRaDeg: 281.01,
+    poleDecDeg: 61.42,
   },
   {
     id: 'venus',
@@ -74,6 +78,8 @@ export const BODIES: BodyDef[] = [
     model: 'astronomy',
     rotationHours: -5832.5,
     obliquityDeg: 177.36,
+    poleRaDeg: 272.76,
+    poleDecDeg: 67.16,
   },
   {
     id: 'earth',
@@ -84,6 +90,8 @@ export const BODIES: BodyDef[] = [
     model: 'astronomy',
     rotationHours: 23.9345,
     obliquityDeg: 23.44,
+    poleRaDeg: 0,
+    poleDecDeg: 90,
   },
   {
     id: 'moon',
@@ -147,6 +155,8 @@ export const BODIES: BodyDef[] = [
     model: 'astronomy',
     rotationHours: 9.925,
     obliquityDeg: 3.13,
+    poleRaDeg: 268.057,
+    poleDecDeg: 64.495,
   },
   {
     id: 'io',
@@ -205,6 +215,8 @@ export const BODIES: BodyDef[] = [
     model: 'astronomy',
     rotationHours: 10.656,
     obliquityDeg: 26.73,
+    poleRaDeg: 40.589,
+    poleDecDeg: 83.537,
     ring: { texture: '2k_saturn_ring_alpha.png', innerScale: 1.24, outerScale: 2.27 },
   },
   {
@@ -231,6 +243,8 @@ export const BODIES: BodyDef[] = [
     model: 'astronomy',
     rotationHours: -17.24,
     obliquityDeg: 97.77,
+    poleRaDeg: 257.311,
+    poleDecDeg: -15.175,
   },
   {
     id: 'neptune',
@@ -269,6 +283,8 @@ export const BODIES: BodyDef[] = [
     model: 'astronomy',
     rotationHours: -153.29,
     obliquityDeg: 122.53,
+    poleRaDeg: 132.993,
+    poleDecDeg: -6.163,
   },
   {
     id: 'ceres',
@@ -278,7 +294,16 @@ export const BODIES: BodyDef[] = [
     texture: '2k_ceres_fictional.jpg',
     model: 'kepler',
     rotationHours: 9.074,
-    elements: { a: 2.7675, e: 0.07582, iDeg: 10.593, omegaDeg: -6.796, nodeDeg: 80.393, m0Deg: 95.989 },
+    poleRaDeg: 291.418,
+    poleDecDeg: 66.764,
+    elements: {
+      a: 2.766496024300083,
+      e: 0.0783756699849459,
+      iDeg: 10.58335815719593,
+      omegaDeg: 73.92283991168259,
+      nodeDeg: 80.49435873476236,
+      m0Deg: 6.176672597391518,
+    },
     approximate: true,
   },
   {
@@ -289,7 +314,14 @@ export const BODIES: BodyDef[] = [
     texture: '2k_eris_fictional.jpg',
     model: 'kepler',
     rotationHours: 378,
-    elements: { a: 67.78, e: 0.44177, iDeg: 44.04, omegaDeg: 151.639, nodeDeg: 35.951, m0Deg: 205.989 },
+    elements: {
+      a: 68.13986865232953,
+      e: 0.4325050983099005,
+      iDeg: 43.74050564207167,
+      omegaDeg: 150.8448096449849,
+      nodeDeg: 36.12852074096748,
+      m0Deg: 194.2903409988061,
+    },
     approximate: true,
   },
   {
@@ -300,7 +332,14 @@ export const BODIES: BodyDef[] = [
     texture: '2k_makemake_fictional.jpg',
     model: 'kepler',
     rotationHours: 22.83,
-    elements: { a: 45.79, e: 0.159, iDeg: 28.98, omegaDeg: 215.21, nodeDeg: 79.62, m0Deg: 165.5 },
+    elements: {
+      a: 45.37205778306652,
+      e: 0.1645232903298804,
+      iDeg: 29.00018553920375,
+      omegaDeg: 296.280999193531,
+      nodeDeg: 79.27490607393277,
+      m0Deg: 139.7201624508065,
+    },
     approximate: true,
   },
   {
@@ -311,7 +350,14 @@ export const BODIES: BodyDef[] = [
     texture: '2k_haumea_fictional.jpg',
     model: 'kepler',
     rotationHours: 3.915,
-    elements: { a: 43.13, e: 0.191, iDeg: 28.19, omegaDeg: 116.84, nodeDeg: 122.16, m0Deg: 218.2 },
+    elements: {
+      a: 42.9092576608669,
+      e: 0.1999209495775122,
+      iDeg: 28.20614176692052,
+      omegaDeg: 240.5907776701739,
+      nodeDeg: 121.9332385932479,
+      m0Deg: 189.595269921221,
+    },
     approximate: true,
   },
 ];

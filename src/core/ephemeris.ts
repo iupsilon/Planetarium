@@ -168,6 +168,66 @@ export function moonOffsetEqj(def: BodyDef, date: Date): Vec3 {
   }
 }
 
+/** Istantanea condivisa di tutti i corpi: una sola chiamata a GeoMoon/JupiterMoons. */
+export interface EphemerisSnapshot {
+  helio: Map<string, Vec3>;
+  moonOffsets: Map<string, Vec3>;
+}
+
+export function ephemerisSnapshot(date: Date): EphemerisSnapshot {
+  const helio = new Map<string, Vec3>();
+  const moonOffsets = new Map<string, Vec3>();
+  let jupiterMoons: unknown = null;
+
+  for (const def of BODIES) {
+    if (def.kind === 'moon') continue;
+    if (def.kind === 'star') {
+      helio.set(def.id, vec3());
+      continue;
+    }
+    if (def.model === 'kepler') {
+      helio.set(def.id, keplerDwarfEqj(def, date));
+      continue;
+    }
+    const ab = ASTRO_BODY[def.id];
+    if (!ab) throw new Error(`Corpo senza effemeridi: ${def.id}`);
+    const v = Astronomy.HelioVector(ab, date);
+    helio.set(def.id, { x: v.x, y: v.y, z: v.z });
+  }
+
+  for (const def of BODIES) {
+    if (def.kind !== 'moon') continue;
+    let off: Vec3;
+    switch (def.model) {
+      case 'geo-moon': {
+        const v = Astronomy.GeoMoon(date);
+        off = { x: v.x, y: v.y, z: v.z };
+        break;
+      }
+      case 'jupiter-moons': {
+        if (!jupiterMoons) jupiterMoons = Astronomy.JupiterMoons(date);
+        const jm = jupiterMoons as unknown as Record<string, { x: number; y: number; z: number }>;
+        const st = jm[def.id];
+        if (!st) throw new Error(`Luna di Giove non supportata: ${def.id}`);
+        off = { x: st.x, y: st.y, z: st.z };
+        break;
+      }
+      case 'kepler':
+        off = keplerMoonEqj(def, date);
+        break;
+      default:
+        throw new Error(`Modello non lunare per ${def.id}`);
+    }
+    moonOffsets.set(def.id, off);
+    const parent = getBody(def.parent ?? '');
+    const parentHelio = helio.get(parent.id);
+    if (!parentHelio) throw new Error(`Genitore non calcolato: ${parent.id}`);
+    helio.set(def.id, add3(parentHelio, off));
+  }
+
+  return { helio, moonOffsets };
+}
+
 /** Posizione eliocentrica EQJ in AU (per una luna: genitore + offset reale). */
 export function bodyHelioEqj(id: string, date: Date): Vec3 {
   const def = getBody(id);
@@ -212,14 +272,18 @@ export function sampleOrbitEqj(def: BodyDef, date: Date, samples = 256): Vec3[] 
   if (!(periodDays > 0)) return [];
   const pts: Vec3[] = [];
   const centerMs = date.getTime();
+  let failures = 0;
   for (let k = 0; k < samples; k++) {
     const frac = k / samples - 0.5;
     const t = new Date(centerMs + frac * periodDays * 86400000);
     try {
       pts.push(def.kind === 'moon' ? moonOffsetEqj(def, t) : bodyHelioEqj(def.id, t));
     } catch {
-      // ignora campioni non calcolabili
+      failures++;
     }
+  }
+  if (failures > 0) {
+    console.warn(`Orbita ${def.id}: ${failures}/${samples} campioni non calcolati`);
   }
   return pts;
 }
@@ -244,7 +308,5 @@ export function earthIlluminationFromMoon(earthHelio: Vec3, moonOffset: Vec3): n
 
 /** Tutti i corpi: posizioni eliocentriche (AU, EQJ). */
 export function allHelioEqj(date: Date): Map<string, Vec3> {
-  const out = new Map<string, Vec3>();
-  for (const b of BODIES) out.set(b.id, bodyHelioEqj(b.id, date));
-  return out;
+  return ephemerisSnapshot(date).helio;
 }

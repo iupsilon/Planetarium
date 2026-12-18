@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { BODIES, getBody, type BodyDef } from '../core/bodies';
-import { RATE_PRESETS } from '../core/clock';
+import { RATE_PRESETS, SimClock } from '../core/clock';
 import { formatRate } from '../core/scale';
 import { t, type StringKey } from '../i18n';
 
@@ -62,6 +62,7 @@ export interface LabelItem {
 
 const IT_NUM = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 });
 const IT_INT = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 0 });
+const IT_SMALL = new Intl.NumberFormat('it-IT', { maximumSignificantDigits: 3 });
 const DATE_FMT = new Intl.DateTimeFormat('it-IT', {
   weekday: 'short',
   day: '2-digit',
@@ -73,14 +74,21 @@ const DATE_FMT = new Intl.DateTimeFormat('it-IT', {
   timeZone: 'UTC',
 });
 
-const SLIDER_MAX_LOG = 9.5; // 10^9.5 ≈ 3.16e9 s/s
+const SLIDER_MAX_LOG = Math.log10(SimClock.MAX_RATE);
 
 export function sliderToRate(v: number): number {
-  return Math.pow(10, (v / 1000) * SLIDER_MAX_LOG);
+  const clamped = Math.max(0, Math.min(1000, v));
+  return Math.min(SimClock.MAX_RATE, Math.pow(10, (clamped / 1000) * SLIDER_MAX_LOG));
 }
 export function rateToSlider(rate: number): number {
   return Math.min(1000, Math.max(0, (Math.log10(Math.max(1, rate)) / SLIDER_MAX_LOG) * 1000));
 }
+
+const normalizeText = (s: string): string =>
+  s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
 
 const ORBIT_DOT: Record<string, string> = {
   sun: '#ffcc66',
@@ -183,6 +191,13 @@ export class Ui {
     listTitle.textContent = t('panelBodies');
     this.panelEl.appendChild(listTitle);
 
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'body-search';
+    search.placeholder = t('searchBodies');
+    search.setAttribute('aria-label', t('searchBodies'));
+    this.panelEl.appendChild(search);
+
     const list = document.createElement('div');
     list.className = 'body-list';
 
@@ -194,19 +209,40 @@ export class Ui {
     const parentIds = [...new Set(BODIES.filter((b) => b.kind === 'moon').map((b) => b.parent!))];
     for (const pid of parentIds) {
       groups.push({
-        title: `Satelliti di ${getBody(pid).name}`,
+        title: `${t('groupMoonsPrefix')} ${getBody(pid).name}`,
         defs: BODIES.filter((b) => b.parent === pid),
       });
     }
+    const filterGroups: { titleEl?: HTMLElement; buttons: HTMLButtonElement[] }[] = [];
     for (const g of groups) {
+      let titleEl: HTMLElement | undefined;
       if (g.title) {
-        const h = document.createElement('div');
-        h.className = 'group-title';
-        h.textContent = g.title;
-        list.appendChild(h);
+        titleEl = document.createElement('div');
+        titleEl.className = 'group-title';
+        titleEl.textContent = g.title;
+        list.appendChild(titleEl);
       }
-      for (const def of g.defs) list.appendChild(this.makeBodyButton(def));
+      const buttons: HTMLButtonElement[] = [];
+      for (const def of g.defs) {
+        const btn = this.makeBodyButton(def);
+        buttons.push(btn);
+        list.appendChild(btn);
+      }
+      filterGroups.push({ titleEl, buttons });
     }
+    search.addEventListener('input', () => {
+      const q = normalizeText(search.value.trim());
+      for (const grp of filterGroups) {
+        let any = false;
+        for (const btn of grp.buttons) {
+          const def = getBody(btn.dataset.id!);
+          const show = !q || normalizeText(`${def.name} ${def.id}`).includes(q);
+          btn.style.display = show ? '' : 'none';
+          if (show) any = true;
+        }
+        if (grp.titleEl) grp.titleEl.style.display = any ? '' : 'none';
+      }
+    });
     this.panelEl.appendChild(list);
 
     // opzioni
@@ -283,13 +319,15 @@ export class Ui {
     this.dateInput = document.createElement('input');
     this.dateInput.type = 'datetime-local';
     this.dateInput.step = '1';
+    this.dateInput.min = '0001-01-01T00:00:00';
+    this.dateInput.max = '4000-12-31T23:59:59';
     this.dateInput.className = 'date-input';
     dateLabel.appendChild(this.dateInput);
     row1.appendChild(dateLabel);
 
     const applyBtn = document.createElement('button');
     applyBtn.className = 'tl-btn';
-    applyBtn.textContent = 'Vai';
+    applyBtn.textContent = t('tlGo');
     applyBtn.addEventListener('click', () => this.applyDate());
     row1.appendChild(applyBtn);
     this.dateInput.addEventListener('keydown', (ev) => {
@@ -416,7 +454,10 @@ export class Ui {
     if (dateEl) dateEl.textContent = `${DATE_FMT.format(d.date)} UTC`;
     if (rateEl) rateEl.textContent = d.paused ? `⏸ ${t('hudPaused')} · ${formatRate(d.rate)}` : `▶ ${formatRate(d.rate)}`;
     if (scaleEl) scaleEl.textContent = d.realScale ? t('scaleReal') : t('scaleCompressed');
-    if (camEl) camEl.textContent = `${t('hudDistance')}: ${IT_NUM.format(d.camDist)} u`;
+    if (camEl) {
+      const dist = d.camDist > 0 && d.camDist < 0.01 ? IT_SMALL.format(d.camDist) : IT_NUM.format(d.camDist);
+      camEl.textContent = `${t('hudDistance')}: ${dist} u`;
+    }
   }
 
   updateInfo(d: InfoData): void {
@@ -426,19 +467,19 @@ export class Ui {
       const dist = d.earthDistAU < 0.01
         ? `${IT_INT.format(d.earthDistAU * 149597870.7)} km`
         : `${IT_NUM.format(d.earthDistAU)} UA`;
-      rows.push(`<div class="info-row"><span>Distanza dalla Terra</span><b>${dist}</b></div>`);
+      rows.push(`<div class="info-row"><span>${t('infoEarthDistance')}</span><b>${dist}</b></div>`);
     }
-    rows.push(`<div class="info-row"><span>Raggio</span><b>${IT_INT.format(d.radiusKm)} km</b></div>`);
+    rows.push(`<div class="info-row"><span>${t('infoRadius')}</span><b>${IT_INT.format(d.radiusKm)} km</b></div>`);
     if (d.periodDays > 0) {
       const years = d.periodDays / 365.25;
       const per =
         d.periodDays >= 365
           ? `${IT_NUM.format(years)} anni (${IT_NUM.format(d.periodDays)} g)`
           : `${IT_NUM.format(d.periodDays)} g`;
-      rows.push(`<div class="info-row"><span>Periodo orbitale</span><b>${per}</b></div>`);
+      rows.push(`<div class="info-row"><span>${t('infoPeriod')}</span><b>${per}</b></div>`);
     }
     if (d.rotationHours) {
-      rows.push(`<div class="info-row"><span>Rotazione</span><b>${IT_NUM.format(d.rotationHours)} h</b></div>`);
+      rows.push(`<div class="info-row"><span>${t('infoRotation')}</span><b>${IT_NUM.format(d.rotationHours)} h</b></div>`);
     }
     this.infoEl.innerHTML = `
       <div class="info-head">

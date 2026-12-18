@@ -34,14 +34,26 @@ async function main(): Promise<void> {
 
   // --- texture (tutte caricate prima di costruire la scena) ---
   const files = new Map<string, TextureRequest>();
-  const addTex = (file: string, linear = false) => {
-    if (!files.has(file)) files.set(file, { file, linear, fallbackColor: '#8b8b8b' });
+  const addTex = (
+    file: string,
+    linear = false,
+    fallback: { color?: string; alpha?: number; noise?: boolean } = {},
+  ) => {
+    if (!files.has(file)) {
+      files.set(file, {
+        file,
+        linear,
+        fallbackColor: fallback.color ?? '#8b8b8b',
+        fallbackAlpha: fallback.alpha,
+        fallbackNoise: fallback.noise,
+      });
+    }
   };
   for (const b of BODIES) if (b.texture) addTex(b.texture);
-  addTex('2k_earth_nightmap.jpg');
-  addTex('2k_earth_clouds.jpg');
-  addTex('2k_earth_specular_map.jpg', true);
-  addTex('2k_saturn_ring_alpha.png');
+  addTex('2k_earth_nightmap.jpg', false, { color: '#000000', noise: false });
+  addTex('2k_earth_clouds.jpg', false, { color: '#000000', noise: false });
+  addTex('2k_earth_specular_map.jpg', true, { color: '#000000', noise: false });
+  addTex('2k_saturn_ring_alpha.png', false, { color: '#000000', alpha: 0, noise: false });
 
   const textures = await loadTextures(import.meta.env.BASE_URL, [...files.values()], (done, total) => {
     loadingEl.textContent = `Caricamento texture ${done}/${total}…`;
@@ -54,10 +66,10 @@ async function main(): Promise<void> {
     logarithmicDepthBuffer: true,
     powerPreference: 'high-performance',
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-  const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.0006, 70000);
+  const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 1e-6, 120000);
   const resize = () => {
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -152,7 +164,7 @@ async function main(): Promise<void> {
     },
     onRate(rate: number) {
       clock.setRate(rate);
-      ui.setRate(rate);
+      ui.setRate(clock.getRate());
       scheduleUrl();
     },
     onToggle(key: ToggleKey, on: boolean) {
@@ -208,6 +220,7 @@ async function main(): Promise<void> {
 
   // --- scorciatoie tastiera ---
   window.addEventListener('keydown', (ev) => {
+    if (ev.repeat) return;
     const target = ev.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) return;
     switch (ev.code) {
@@ -264,7 +277,7 @@ async function main(): Promise<void> {
       if (def.kind === 'moon') {
         if (focusId !== def.parent && focusId !== def.id) continue;
       }
-      out.push({ id: def.id, name: def.name, pos: node.pos, kind: def.kind });
+      out.push({ id: def.id, name: def.name, pos: node.renderPos, kind: def.kind });
     }
     return out;
   };
@@ -283,6 +296,7 @@ async function main(): Promise<void> {
     const date = clock.now();
     system.update(date, dt);
     controller.update(dt);
+    system.applyViewOrigin(controller.getOrigin());
 
     if (now - lastHud > 100) {
       lastHud = now;
@@ -294,7 +308,7 @@ async function main(): Promise<void> {
         paused: clock.isPaused(),
         focusName: getBody(controller.focusId).name,
         realScale: system.mode === 'real',
-        camDist: camera.position.distanceTo(node.pos),
+        camDist: camera.position.distanceTo(node.renderPos),
       });
     }
     if (now - lastInfo > 400) {

@@ -133,6 +133,28 @@ body.freefly #scene {
   backdrop-filter: blur(10px);
 }
 
+.body-search {
+  flex: 0 0 auto;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(120, 150, 200, 0.22);
+  background: rgba(8, 12, 20, 0.6);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+
+.body-search:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(90, 169, 255, 0.16);
+}
+
+.body-search::placeholder {
+  color: #6b7d96;
+}
+
 .body-list {
   flex: 1 1 auto;
   min-height: 110px;

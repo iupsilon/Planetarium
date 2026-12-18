@@ -144,7 +144,7 @@ Vedi domande in chat / `docs/01-INTERVISTA.md`.
 
 ## 11. Stato implementato (v1)
 
-Implementato e verificato con `tsc --noEmit`, `vitest run` (14 test) e build Vite:
+Implementato e verificato con `tsc --noEmit`, `vitest run` (18 test) e build Vite:
 
 - **Core**: `src/core/clock.ts` (SimClock, preset 1×…1 secolo/s, pausa, seek),
   `bodies.ts` (23 corpi: Sole, 8 pianeti, Luna, 8 lune principali, 5 nane; elementi
@@ -159,11 +159,12 @@ Implementato e verificato con `tsc --noEmit`, `vitest run` (14 test) e build Vit
 - **Camera**: `scene/camera.ts` con OrbitControls, focus animato, click-to-focus,
   volo libero WASD+mouse+rotella, reset vista.
 - **UI**: `ui/ui.ts` + `style.css` in italiano: HUD, pannello corpi con ricerca
-  implicita per gruppi, opzioni (orbite, etichette, scala reale, nuvole, luci
+  testuale per nome/id, opzioni (orbite, etichette, scala reale, nuvole, luci
   notturne, luce lunare, volo libero), scheda corpo, timeline con data/ora UTC,
   slider velocità e preset time-lapse. Stato condivisibile via URL (`t`, `focus`,
   `mode`, `rate`, `paused`, `orbits`, `labels`, `clouds`, `night`, `moon`, `fly`).
 - **Asset**: texture 2k Solar System Scope in `public/textures/` (CC BY 4.0),
   fallback procedurale offline.
 - **Test**: `tests/core.test.ts` su catalogo, effemeridi (perielio/afelio, distanze
-  lune, fasi, earthshine, eclissi), orbite, clock e scale.
+  lune, fasi, earthshine, eclissi), confronto pianeti nani con vettori JPL Horizons,
+  istantanea condivisa, GMST, orbite, limiti del clock, slider velocità e scale.

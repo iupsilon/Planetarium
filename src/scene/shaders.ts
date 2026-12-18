@@ -25,25 +25,28 @@ uniform sampler2D uMap;
 uniform float uHasMap;
 uniform vec3 uTint;
 uniform vec3 uColor;
-uniform vec3 uSunPos;
+uniform vec3 uBodyPosReal;    // centro corpo eliocentrico reale, AU, assi scena
+uniform float uBodyRadiusReal; // raggio corpo in AU
 uniform float uAmbient;
-uniform vec3 uOccPos;
-uniform float uOccRadius;
+uniform vec3 uOccPosReal;     // centro genitore eliocentrico reale, AU, assi scena
+uniform float uOccRadiusReal; // raggio genitore in AU
 varying vec2 vUv;
 varying vec3 vNormalW;
 varying vec3 vWorldPos;
 void main() {
   vec3 N = normalize(vNormalW);
-  vec3 L = normalize(uSunPos - vWorldPos);
+  vec3 pointReal = uBodyPosReal + N * uBodyRadiusReal;
+  vec3 L = normalize(-pointReal);
   float ndl = max(dot(N, L), 0.0);
   float shade = 1.0;
-  if (uOccRadius > 0.0) {
-    vec3 oc = uOccPos - vWorldPos;
-    float t = dot(oc, L);
+  if (uOccRadiusReal > 0.0) {
+    vec3 toOcc = uOccPosReal - pointReal;
+    float t = dot(toOcc, L);
     if (t > 0.0) {
-      float d = length(oc - L * t);
-      float pen = uOccRadius * 0.12;
-      shade = smoothstep(uOccRadius - pen, uOccRadius + pen, d);
+      vec3 closest = pointReal + L * t;
+      float d = length(closest - uOccPosReal);
+      float pen = uOccRadiusReal * 0.12;
+      shade = smoothstep(uOccRadiusReal - pen, uOccRadiusReal + pen, d);
     }
   }
   vec3 base = uHasMap > 0.5 ? texture2D(uMap, vUv).rgb * uTint : uColor;
@@ -77,7 +80,7 @@ uniform sampler2D uDayMap;
 uniform sampler2D uNightMap;
 uniform sampler2D uCloudMap;
 uniform sampler2D uSpecMap;
-uniform vec3 uSunPos;
+uniform vec3 uEarthPosReal;    // centro Terra eliocentrico reale, AU, assi scena
 uniform vec3 uMoonRelReal;     // Terra -> Luna, AU reali, assi scena
 uniform float uMoonRadiusReal; // raggio Luna in AU
 uniform float uEarthRadiusReal;
@@ -91,11 +94,11 @@ varying vec3 vWorldPos;
 
 void main() {
   vec3 N = normalize(vNormalW);
-  vec3 L = normalize(uSunPos - vWorldPos);
+  vec3 pointRel = N * uEarthRadiusReal;
+  vec3 L = normalize(-uEarthPosReal - pointRel);
   float ndl = dot(N, L);
 
   // Ombra della Luna sulla Terra: geometria reale (sole - punto - luna)
-  vec3 pointRel = N * uEarthRadiusReal;
   vec3 toMoon = uMoonRelReal - pointRel;
   float t = dot(toMoon, L);
   float shade = 1.0;
@@ -158,7 +161,7 @@ export const MOON_FRAG = /* glsl */ `
 #include <logdepthbuf_pars_fragment>
 uniform sampler2D uMap;
 uniform vec3 uTint;
-uniform vec3 uSunPos;
+uniform vec3 uMoonPosReal;     // centro Luna eliocentrico reale, AU, assi scena
 uniform vec3 uEarthRelReal;    // Luna -> Terra, AU reali, assi scena
 uniform float uEarthRadiusReal;
 uniform float uMoonRadiusReal;
@@ -168,11 +171,11 @@ varying vec3 vNormalW;
 varying vec3 vWorldPos;
 void main() {
   vec3 N = normalize(vNormalW);
-  vec3 L = normalize(uSunPos - vWorldPos);
+  vec3 pointRel = N * uMoonRadiusReal;
+  vec3 L = normalize(-uMoonPosReal - pointRel);
   float ndl = dot(N, L);
 
   // Eclissi: ombra della Terra sulla Luna (geometria reale)
-  vec3 pointRel = N * uMoonRadiusReal;
   vec3 toEarth = uEarthRelReal - pointRel;
   float t = dot(toEarth, L);
   float shade = 1.0;

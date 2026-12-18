@@ -6,6 +6,9 @@ import { SimClock } from '../src/core/clock';
 import {
   bodyHelioEqj,
   earthIlluminationFromMoon,
+  eclipticToEqj,
+  ephemerisSnapshot,
+  gmstRadians,
   len3,
   moonIllumination,
   moonOffsetEqj,
@@ -21,7 +24,9 @@ import {
   displayOrbitRadius,
   displayRadius,
   eqjToScene,
+  formatRate,
 } from '../src/core/scale';
+import { rateToSlider, sliderToRate } from '../src/ui/ui';
 
 const D = (iso: string) => new Date(iso);
 
@@ -133,6 +138,42 @@ describe('effemeridi', () => {
     expect(cos).toBeGreaterThan(0.9999);
   });
 
+  it('pianeti nani: posizioni vicine ai vettori JPL Horizons (2024-01-01)', () => {
+    // Vettori eclittici J2000 dal servizio Horizons (SSD/JPL), riga 2460310.5 TDB.
+    const horizonsEcl: Record<string, [number, number, number]> = {
+      ceres: [-1.095912564240655, -2.530434208107046, 0.1218180944897234],
+      eris: [85.55567818672922, 38.83038942448066, -18.18333308292705],
+      makemake: [-46.09778356606478, -7.483462524227042, 24.36558590184933],
+      haumea: [-38.00931246503655, -22.31456988936641, 23.63365560938058],
+    };
+    const date = D('2024-01-01T00:00:00Z');
+    for (const [id, [x, y, z]] of Object.entries(horizonsEcl)) {
+      const expected = eclipticToEqj({ x, y, z });
+      const got = bodyHelioEqj(id, date);
+      const err = len3(sub3(got, expected));
+      expect(err, `${id}: ${err.toFixed(4)} UA`).toBeLessThan(0.15);
+    }
+  });
+
+  it('GMST coerente con la rotazione terrestre e istantanea condivisa completa', () => {
+    const j2000 = D('2000-01-01T12:00:00Z');
+    const g0 = gmstRadians(j2000);
+    expect(g0).toBeGreaterThan(4.88);
+    expect(g0).toBeLessThan(4.91);
+    const gAfterSiderealDay = gmstRadians(new Date(j2000.getTime() + 86164.0905 * 1000));
+    const mod = Math.atan2(Math.sin(gAfterSiderealDay - g0), Math.cos(gAfterSiderealDay - g0));
+    expect(Math.abs(mod)).toBeLessThan(0.001);
+    const snap = ephemerisSnapshot(D('2024-06-21T12:00:00Z'));
+    expect(snap.helio.size).toBe(23);
+    expect(snap.moonOffsets.size).toBe(9);
+    for (const b of BODIES) expect(snap.helio.get(b.id), b.id).toBeDefined();
+    const jm = moonOffsetEqj(getBody('io'), D('2024-06-21T12:00:00Z'));
+    const shared = snap.moonOffsets.get('io')!;
+    expect(shared.x).toBeCloseTo(jm.x, 12);
+    expect(shared.y).toBeCloseTo(jm.y, 12);
+    expect(shared.z).toBeCloseTo(jm.z, 12);
+  });
+
   it('solveKepler converge e orbite campionate coerenti', () => {
     const E = solveKepler(1.2, 0.3);
     expect(Math.abs(E - 0.3 * Math.sin(E) - 1.2)).toBeLessThan(1e-10);
@@ -172,6 +213,22 @@ describe('orologio di simulazione', () => {
     clock.tick(-5000);
     expect(clock.now().toISOString()).toBe('2024-01-01T00:00:00.000Z');
   });
+
+  it('clampa seek e tick estremi senza date non valide', () => {
+    const clock = new SimClock(D('2024-01-01T00:00:00Z'));
+    clock.seek(D('9999-12-31T23:59:59Z'));
+    expect(clock.now().toISOString()).toBe('4000-12-31T23:59:59.999Z');
+    expect(() => clock.now().toISOString()).not.toThrow();
+    clock.seek(D('0000-01-01T00:00:00Z'));
+    expect(clock.now().toISOString()).toBe('0001-01-01T00:00:00.000Z');
+    clock.setRate(SimClock.MAX_RATE);
+    clock.seek(D('3999-01-01T00:00:00Z'));
+    clock.tick(1000);
+    expect(clock.now().getTime()).toBe(SimClock.MAX_MS);
+    clock.seek(D('2024-01-01T00:00:00Z'));
+    clock.tick(1000);
+    expect(clock.now().getUTCFullYear()).toBe(2124);
+  });
 });
 
 describe('scale e proiezioni', () => {
@@ -195,6 +252,18 @@ describe('scale e proiezioni', () => {
     };
     expect(norm(s).x).toBeCloseTo(norm(d).x, 10);
     expect(norm(s).y).toBeCloseTo(norm(d).y, 10);
+  });
+
+  it('formatRate e slider velocità restano nei limiti del clock', () => {
+    expect(formatRate(1)).toContain('tempo reale');
+    expect(formatRate(86400)).toContain('g/s');
+    expect(formatRate(86400 * 365.25 * 100)).toContain('secoli/s');
+    expect(sliderToRate(1000)).toBeCloseTo(SimClock.MAX_RATE, 3);
+    expect(sliderToRate(99999)).toBe(SimClock.MAX_RATE);
+    expect(sliderToRate(0)).toBe(1);
+    expect(rateToSlider(SimClock.MAX_RATE)).toBeCloseTo(1000, 6);
+    expect(sliderToRate(rateToSlider(1000))).toBeCloseTo(1000, 6);
+    expect(rateToSlider(sliderToRate(500))).toBeCloseTo(500, 6);
   });
 
   it('offset delle lune fuori dal disco del genitore', () => {

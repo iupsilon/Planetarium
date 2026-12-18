@@ -12,10 +12,19 @@ export class SimClock {
 
   /** Limite massimo: ~1 secolo al secondo (time-lapse fino a secoli). */
   static readonly MAX_RATE = 3.15576e9;
+  /** Limite minimo simulabile: anno 1 UTC (compatibile con input e effemeridi). */
+  static readonly MIN_MS = Date.parse('0001-01-01T00:00:00.000Z');
+  /** Limite massimo simulabile: anno 4000 UTC (tabelle Pluto fino al 4000). */
+  static readonly MAX_MS = Date.parse('4000-12-31T23:59:59.999Z');
 
   constructor(start: Date = new Date()) {
-    this.simMs = start.getTime();
+    const t = start.getTime();
+    this.simMs = Number.isNaN(t) ? Date.now() : SimClock.clamp(t);
     this.rate = 1;
+  }
+
+  private static clamp(ms: number): number {
+    return Math.max(SimClock.MIN_MS, Math.min(SimClock.MAX_MS, ms));
   }
 
   now(): Date {
@@ -56,8 +65,9 @@ export class SimClock {
   }
 
   seek(date: Date): void {
-    if (Number.isNaN(date.getTime())) throw new Error('data non valida');
-    this.simMs = date.getTime();
+    const t = date.getTime();
+    if (Number.isNaN(t)) throw new Error('data non valida');
+    this.simMs = SimClock.clamp(t);
     this.emit();
   }
 
@@ -65,7 +75,7 @@ export class SimClock {
   tick(deltaWallMs: number): void {
     if (this.paused) return;
     const d = Math.max(0, Math.min(deltaWallMs, 1000)); // evita salti dopo tab in background
-    this.simMs += d * this.rate;
+    this.simMs = SimClock.clamp(this.simMs + d * this.rate);
   }
 
   onChange(fn: ClockListener): () => void {
