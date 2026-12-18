@@ -396,6 +396,20 @@ body.freefly #scene {
   color: #fff;
 }
 
+.tl-events-label {
+  margin-left: 6px;
+}
+
+.tl-btn.eclipse {
+  border-color: rgba(255, 196, 110, 0.4);
+  background: rgba(255, 180, 80, 0.1);
+}
+
+.tl-btn.eclipse:hover {
+  border-color: #ffc46e;
+  background: rgba(255, 180, 80, 0.22);
+}
+
 .tl-field {
   display: flex;
   align-items: center;

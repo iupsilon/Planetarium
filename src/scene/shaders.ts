@@ -110,24 +110,27 @@ void main() {
   }
 
   vec3 dayCol = texture2D(uDayMap, vUv).rgb;
-  vec3 nightTex = texture2D(uNightMap, vUv).rgb;
+  vec3 nightRaw = texture2D(uNightMap, vUv).rgb;
+  // La Black Marble ha un fondo bluastro: isola solo le luci delle citta',
+  // cosi' il lato notte resta nero e non si illumina di azzurro.
+  float cityMask = smoothstep(0.06, 0.16, max(nightRaw.r, nightRaw.g));
+  vec3 nightTex = max(nightRaw - vec3(0.02, 0.028, 0.08), 0.0) * cityMask;
   float ocean = texture2D(uSpecMap, vUv).r;
   float cloudTex = texture2D(uCloudMap, vUv).r;
 
   vec3 sunColor = vec3(1.0, 0.98, 0.94);
   vec3 lit = dayCol * max(ndl, 0.0) * sunColor * shade;
 
-  // Luce lunare: direzione reale Terra -> Luna, intensita' dalla fase lunare
+  // Luce lunare: solo il riflesso speculare sugli oceani. Il lato notte
+  // resta nero, come richiesto, invece di essere schiarito da una luce diffusa.
   vec3 Lm = normalize(uMoonRelReal - pointRel);
   float ndlm = max(dot(N, Lm), 0.0);
   float moonPowered = uMoonLight * uMoonStrength;
-  vec3 moonColor = vec3(0.72, 0.80, 1.0) * moonPowered;
-  vec3 moonDiffuse = dayCol * ndlm * moonColor * 0.16;
 
-  // Luci delle citta' solo sul lato notte; attenuate dalla luce lunare
+  // Luci delle citta' solo sul lato notte; nessun alone di fondo.
   float nightMask = 1.0 - smoothstep(-0.18, 0.10, ndl);
   vec3 lights = nightTex * vec3(1.45, 1.18, 0.72) * uNightIntensity;
-  lights *= nightMask * (1.0 - 0.12 * moonPowered);
+  lights *= nightMask;
 
   // Riflessi speculari su oceani: Sole e Luna
   vec3 V = normalize(cameraPosition - vWorldPos);
@@ -136,19 +139,18 @@ void main() {
   vec3 Hm = normalize(Lm + V);
   float specMoon = pow(max(dot(N, Hm), 0.0), 70.0) * ocean * ndlm * moonPowered * 0.34;
 
-  vec3 surf = lit + moonDiffuse + lights;
+  vec3 surf = lit + lights;
   surf += vec3(1.0, 0.95, 0.85) * specSun * 1.0;
   surf += vec3(0.75, 0.85, 1.0) * specMoon;
 
-  // Nuvole (layer separato come opzione): albedo bianco, ombra giorno/notte
+  // Nuvole (layer separato come opzione): albedo bianco, solo luce solare.
   float cloudA = smoothstep(0.05, 0.55, cloudTex) * uClouds;
-  vec3 cloudLit = vec3(1.0) * max(ndl, 0.0) * sunColor * shade * 0.92
-                + moonColor * 0.12 + vec3(0.008, 0.012, 0.02);
+  vec3 cloudLit = vec3(1.0) * max(ndl, 0.0) * sunColor * shade * 0.92;
   vec3 col = mix(surf, cloudLit, cloudA * 0.90);
 
-  // Bordo atmosferico Fresnel
+  // Bordo atmosferico Fresnel solo sul lato illuminato.
   float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-  col += vec3(0.25, 0.45, 0.9) * fres * (0.20 + 0.80 * max(ndl, 0.0));
+  col += vec3(0.25, 0.45, 0.9) * fres * max(ndl, 0.0) * shade;
 
   gl_FragColor = vec4(col, 1.0);
   #include <logdepthbuf_fragment>

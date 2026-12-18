@@ -144,7 +144,7 @@ Vedi domande in chat / `docs/01-INTERVISTA.md`.
 
 ## 11. Stato implementato (v1)
 
-Implementato e verificato con `tsc --noEmit`, `vitest run` (18 test) e build Vite:
+Implementato e verificato con `tsc --noEmit`, `vitest run` (19 test) e build Vite:
 
 - **Core**: `src/core/clock.ts` (SimClock, preset 1×…1 secolo/s, pausa, seek),
   `bodies.ts` (23 corpi: Sole, 8 pianeti, Luna, 8 lune principali, 5 nane; elementi
@@ -161,10 +161,18 @@ Implementato e verificato con `tsc --noEmit`, `vitest run` (18 test) e build Vit
 - **UI**: `ui/ui.ts` + `style.css` in italiano: HUD, pannello corpi con ricerca
   testuale per nome/id, opzioni (orbite, etichette, scala reale, nuvole, luci
   notturne, luce lunare, volo libero), scheda corpo, timeline con data/ora UTC,
-  slider velocità e preset time-lapse. Stato condivisibile via URL (`t`, `focus`,
-  `mode`, `rate`, `paused`, `orbits`, `labels`, `clouds`, `night`, `moon`, `fly`).
+  slider velocità, preset time-lapse e pulsanti **Prossima eclissi solare/lunare**
+  (salto al picco, pausa automatica, focus su Terra o Luna). Stato condivisibile
+  via URL (`t`, `focus`, `mode`, `rate`, `paused`, `orbits`, `labels`, `clouds`,
+  `night`, `moon`, `fly`).
+- **Lato notte terrestre**: le luci delle città vengono estratte dalla Black Marble
+  con una maschera di luminanza; il fondo bluastro della texture viene rimosso,
+  così la parte in ombra resta nera. Il riflesso lunare è solo speculare sugli
+  oceani. L'ombra della Luna durante un'eclissi solare azzera anche nuvole,
+  atmosfera e luce diffusa, restando nera.
 - **Asset**: texture 2k Solar System Scope in `public/textures/` (CC BY 4.0),
   fallback procedurale offline.
 - **Test**: `tests/core.test.ts` su catalogo, effemeridi (perielio/afelio, distanze
   lune, fasi, earthshine, eclissi), confronto pianeti nani con vettori JPL Horizons,
-  istantanea condivisa, GMST, orbite, limiti del clock, slider velocità e scale.
+  istantanea condivisa, GMST, orbite, limiti del clock, slider velocità, scale,
+  ricerca della prossima eclissi solare/lunare.

@@ -40,6 +40,9 @@ export const it = {
   tlRateMonth: '1 mese/s',
   tlRateYear: '1 anno/s',
   tlRateCentury: '1 secolo/s',
+  tlEvents: 'Eventi',
+  tlNextSolarEclipse: '☀ Prossima eclissi solare',
+  tlNextLunarEclipse: '🌙 Prossima eclissi lunare',
 
   backToSystem: 'Vista sistema',
   approxOrbit: 'Orbita approssimata',

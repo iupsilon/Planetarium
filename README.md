@@ -33,6 +33,9 @@ npm run preview
 - **Tempo**: `Spazio` pausa/riprendi.
 - **Orbite**: `O`; **etichette**: `L`.
 - **Vista sistema**: pulsante `Vista sistema` nel pannello.
+- **Prossima eclissi**: pulsanti `☀ Prossima eclissi solare` e
+  `🌙 Prossima eclissi lunare` nella timeline; saltano al picco, mettono in pausa
+  e focalizzano Terra o Luna.
 
 ## Stato condiviso via URL
 

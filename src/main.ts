@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import './style.css';
 import { BODIES, BODY_BY_ID, getBody } from './core/bodies';
 import { SimClock } from './core/clock';
+import { nextLunarEclipse, nextSolarEclipse, type EclipseKind } from './core/eclipses';
 import {
   bodyHelioEqj,
   len3,
@@ -201,6 +202,16 @@ async function main(): Promise<void> {
     },
     onFreeFly(on: boolean) {
       controller.setFreeFly(on);
+      scheduleUrl();
+    },
+    onEclipse(kind: EclipseKind) {
+      const info = kind === 'solar' ? nextSolarEclipse(clock.now()) : nextLunarEclipse(clock.now());
+      clock.seek(info.peak);
+      clock.pause();
+      ui.setPaused(true);
+      const target = kind === 'solar' ? 'earth' : 'moon';
+      controller.focus(target);
+      ui.setFocus(target);
       scheduleUrl();
     },
   };

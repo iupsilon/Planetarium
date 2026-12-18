@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { BODIES, getBody, type BodyDef } from '../core/bodies';
 import { RATE_PRESETS, SimClock } from '../core/clock';
+import type { EclipseKind } from '../core/eclipses';
 import { formatRate } from '../core/scale';
 import { t, type StringKey } from '../i18n';
 
@@ -18,6 +19,7 @@ export interface UiCallbacks {
   onToggle(key: ToggleKey, on: boolean): void;
   onResetView(): void;
   onFreeFly(on: boolean): void;
+  onEclipse(kind: EclipseKind): void;
 }
 
 export interface UiState {
@@ -378,6 +380,21 @@ export class Ui {
       });
       row2.appendChild(b);
       this.rateBtns.set(p.rate, b);
+    }
+
+    const eventsLabel = document.createElement('span');
+    eventsLabel.className = 'tl-hint tl-events-label';
+    eventsLabel.textContent = `${t('tlEvents')}:`;
+    row2.appendChild(eventsLabel);
+    for (const [kind, label] of [
+      ['solar', t('tlNextSolarEclipse')],
+      ['lunar', t('tlNextLunarEclipse')],
+    ] as const) {
+      const b = document.createElement('button');
+      b.className = 'tl-btn eclipse';
+      b.textContent = label;
+      b.addEventListener('click', () => this.cb.onEclipse(kind));
+      row2.appendChild(b);
     }
     this.timelineEl.appendChild(row2);
   }

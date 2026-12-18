@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { BODIES, getBody } from '../src/core/bodies';
 import { SimClock } from '../src/core/clock';
+import { nextLunarEclipse, nextSolarEclipse } from '../src/core/eclipses';
 import {
   bodyHelioEqj,
   earthIlluminationFromMoon,
@@ -136,6 +137,22 @@ describe('effemeridi', () => {
       (toSun.x * toMoon.x + toSun.y * toMoon.y + toSun.z * toMoon.z) /
       (len3(toSun) * len3(toMoon));
     expect(cos).toBeGreaterThan(0.9999);
+  });
+
+  it('trova le prossime eclissi solare e lunare dal 18 dic 2026', () => {
+    const from = D('2026-12-18T00:00:00Z');
+    const solar = nextSolarEclipse(from);
+    expect(solar.kind).toBe('solar');
+    expect(solar.type).toBe('anulare');
+    expect(solar.peak.toISOString()).toBe('2027-02-06T15:59:32.957Z');
+    expect(solar.obscuration).toBeGreaterThan(0.8);
+    expect(solar.latitude).toBeLessThan(0);
+    expect(solar.longitude).toBeLessThan(0);
+
+    const lunar = nextLunarEclipse(from);
+    expect(lunar.kind).toBe('lunar');
+    expect(lunar.type).toBe('penombrale');
+    expect(lunar.peak.toISOString()).toBe('2027-02-20T23:12:44.142Z');
   });
 
   it('pianeti nani: posizioni vicine ai vettori JPL Horizons (2024-01-01)', () => {
