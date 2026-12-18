@@ -1,0 +1,485 @@
+// Interfaccia DOM: pannello sinistro (lista corpi + opzioni + scheda),
+// HUD in alto, timeline in basso (data/ora UTC, play, time-lapse), etichette 3D.
+
+import * as THREE from 'three';
+import { BODIES, getBody, type BodyDef } from '../core/bodies';
+import { RATE_PRESETS } from '../core/clock';
+import { formatRate } from '../core/scale';
+import { t, type StringKey } from '../i18n';
+
+export type ToggleKey = 'orbits' | 'labels' | 'realScale' | 'clouds' | 'nightLights' | 'moonLight' | 'freeFly';
+
+export interface UiCallbacks {
+  onFocus(id: string): void;
+  onSeek(date: Date): void;
+  onPlayPause(): void;
+  onNow(): void;
+  onRate(rate: number): void;
+  onToggle(key: ToggleKey, on: boolean): void;
+  onResetView(): void;
+  onFreeFly(on: boolean): void;
+}
+
+export interface UiState {
+  focusedId: string;
+  paused: boolean;
+  rate: number;
+  realScale: boolean;
+  freeFly: boolean;
+  orbits: boolean;
+  labels: boolean;
+  clouds: boolean;
+  nightLights: boolean;
+  moonLight: boolean;
+}
+
+export interface InfoData {
+  name: string;
+  description: string;
+  approximate: boolean;
+  radiusKm: number;
+  sunDistAU: number;
+  earthDistAU: number | null;
+  periodDays: number;
+  rotationHours: number | null;
+}
+
+export interface HudData {
+  date: Date;
+  rate: number;
+  paused: boolean;
+  focusName: string;
+  realScale: boolean;
+  camDist: number;
+}
+
+export interface LabelItem {
+  id: string;
+  name: string;
+  pos: THREE.Vector3;
+  kind: string;
+}
+
+const IT_NUM = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 });
+const IT_INT = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 0 });
+const DATE_FMT = new Intl.DateTimeFormat('it-IT', {
+  weekday: 'short',
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  timeZone: 'UTC',
+});
+
+const SLIDER_MAX_LOG = 9.5; // 10^9.5 ≈ 3.16e9 s/s
+
+export function sliderToRate(v: number): number {
+  return Math.pow(10, (v / 1000) * SLIDER_MAX_LOG);
+}
+export function rateToSlider(rate: number): number {
+  return Math.min(1000, Math.max(0, (Math.log10(Math.max(1, rate)) / SLIDER_MAX_LOG) * 1000));
+}
+
+const ORBIT_DOT: Record<string, string> = {
+  sun: '#ffcc66',
+  mercury: '#9ca3af',
+  venus: '#e2c58a',
+  earth: '#4da3ff',
+  mars: '#e27a55',
+  jupiter: '#e0b17c',
+  saturn: '#e6d08f',
+  uranus: '#7fd9e6',
+  neptune: '#5c8dff',
+  pluto: '#b79bd6',
+  ceres: '#9fb3a1',
+  eris: '#a69bcf',
+  makemake: '#d69eb0',
+  haumea: '#9bc4c9',
+};
+
+export class Ui {
+  private bodyButtons = new Map<string, HTMLButtonElement>();
+  private labelEls = new Map<string, HTMLDivElement>();
+  private hudEl: HTMLElement;
+  private panelEl: HTMLElement;
+  private timelineEl: HTMLElement;
+  private labelsEl: HTMLElement;
+  private dateInput!: HTMLInputElement;
+  private playBtn!: HTMLButtonElement;
+  private rateLabel!: HTMLElement;
+  private slider!: HTMLInputElement;
+  private rateBtns = new Map<number, HTMLButtonElement>();
+  private infoEl!: HTMLElement;
+  private toggleInputs = new Map<ToggleKey, HTMLInputElement>();
+
+  constructor(
+    private cb: UiCallbacks,
+    state: UiState,
+  ) {
+    this.hudEl = document.getElementById('hud')!;
+    this.panelEl = document.getElementById('panel')!;
+    this.timelineEl = document.getElementById('timeline')!;
+    this.labelsEl = document.getElementById('labels')!;
+    this.buildHud();
+    this.buildPanel(state);
+    this.buildTimeline(state);
+    this.setFocus(state.focusedId);
+    this.setPaused(state.paused);
+    this.setRate(state.rate);
+    this.setFreeFly(state.freeFly);
+  }
+
+  private buildHud(): void {
+    this.hudEl.innerHTML = `
+      <div class="hud-row">
+        <span class="hud-title">${t('appTitle')}</span>
+        <span class="hud-sub">${t('appSubtitle')}</span>
+        <span class="hud-sep">·</span>
+        <span id="hud-focus" class="hud-focus"></span>
+        <span class="hud-sep">·</span>
+        <span id="hud-date" class="hud-date"></span>
+      </div>
+      <div class="hud-row hud-row2">
+        <span id="hud-rate"></span>
+        <span class="hud-sep">·</span>
+        <span id="hud-scale"></span>
+        <span class="hud-sep">·</span>
+        <span id="hud-cam"></span>
+      </div>
+    `;
+  }
+
+  private makeBodyButton(def: BodyDef): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.className = 'body-item';
+    btn.dataset.id = def.id;
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    dot.style.background = ORBIT_DOT[def.id] ?? '#9fb0c8';
+    const name = document.createElement('span');
+    name.className = 'body-name';
+    name.textContent = def.name;
+    btn.appendChild(dot);
+    btn.appendChild(name);
+    if (def.approximate) {
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = '≈';
+      badge.title = t('approxOrbit');
+      btn.appendChild(badge);
+    }
+    btn.addEventListener('click', () => this.cb.onFocus(def.id));
+    this.bodyButtons.set(def.id, btn);
+    return btn;
+  }
+
+  private buildPanel(state: UiState): void {
+    this.panelEl.innerHTML = '';
+
+    const listTitle = document.createElement('div');
+    listTitle.className = 'panel-title';
+    listTitle.textContent = t('panelBodies');
+    this.panelEl.appendChild(listTitle);
+
+    const list = document.createElement('div');
+    list.className = 'body-list';
+
+    const groups: { title?: string; defs: BodyDef[] }[] = [
+      { defs: BODIES.filter((b) => b.kind === 'star') },
+      { title: t('groupPlanets'), defs: BODIES.filter((b) => b.kind === 'planet') },
+      { title: t('groupDwarfs'), defs: BODIES.filter((b) => b.kind === 'dwarf') },
+    ];
+    const parentIds = [...new Set(BODIES.filter((b) => b.kind === 'moon').map((b) => b.parent!))];
+    for (const pid of parentIds) {
+      groups.push({
+        title: `Satelliti di ${getBody(pid).name}`,
+        defs: BODIES.filter((b) => b.parent === pid),
+      });
+    }
+    for (const g of groups) {
+      if (g.title) {
+        const h = document.createElement('div');
+        h.className = 'group-title';
+        h.textContent = g.title;
+        list.appendChild(h);
+      }
+      for (const def of g.defs) list.appendChild(this.makeBodyButton(def));
+    }
+    this.panelEl.appendChild(list);
+
+    // opzioni
+    const optTitle = document.createElement('div');
+    optTitle.className = 'panel-title';
+    optTitle.textContent = t('panelOptions');
+    this.panelEl.appendChild(optTitle);
+
+    const opts = document.createElement('div');
+    opts.className = 'options';
+    const toggleDefs: { key: ToggleKey; label: StringKey; checked: boolean }[] = [
+      { key: 'orbits', label: 'optOrbits', checked: state.orbits },
+      { key: 'labels', label: 'optLabels', checked: state.labels },
+      { key: 'realScale', label: 'optRealScale', checked: state.realScale },
+      { key: 'clouds', label: 'optClouds', checked: state.clouds },
+      { key: 'nightLights', label: 'optNightLights', checked: state.nightLights },
+      { key: 'moonLight', label: 'optMoonLight', checked: state.moonLight },
+      { key: 'freeFly', label: 'optFreeFly', checked: state.freeFly },
+    ];
+    for (const td of toggleDefs) {
+      const lab = document.createElement('label');
+      lab.className = 'toggle';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = td.checked;
+      input.addEventListener('change', () => {
+        if (td.key === 'freeFly') this.cb.onFreeFly(input.checked);
+        else this.cb.onToggle(td.key, input.checked);
+      });
+      const span = document.createElement('span');
+      span.textContent = t(td.label);
+      lab.appendChild(input);
+      lab.appendChild(span);
+      opts.appendChild(lab);
+      this.toggleInputs.set(td.key, input);
+    }
+    this.panelEl.appendChild(opts);
+
+    // scheda corpo
+    this.infoEl = document.createElement('div');
+    this.infoEl.className = 'info-card';
+    this.panelEl.appendChild(this.infoEl);
+
+    // piede
+    const foot = document.createElement('div');
+    foot.className = 'panel-foot';
+    const reset = document.createElement('button');
+    reset.className = 'mini-btn';
+    reset.textContent = t('backToSystem');
+    reset.addEventListener('click', () => this.cb.onResetView());
+    foot.appendChild(reset);
+    const credits = document.createElement('div');
+    credits.className = 'credits';
+    credits.textContent = t('credits');
+    foot.appendChild(credits);
+    this.panelEl.appendChild(foot);
+  }
+
+  private buildTimeline(state: UiState): void {
+    this.timelineEl.innerHTML = '';
+    const row1 = document.createElement('div');
+    row1.className = 'tl-row';
+
+    this.playBtn = document.createElement('button');
+    this.playBtn.className = 'tl-btn play';
+    this.playBtn.addEventListener('click', () => this.cb.onPlayPause());
+    row1.appendChild(this.playBtn);
+
+    const dateLabel = document.createElement('label');
+    dateLabel.className = 'tl-field';
+    const span = document.createElement('span');
+    span.textContent = t('tlDateLabel');
+    dateLabel.appendChild(span);
+    this.dateInput = document.createElement('input');
+    this.dateInput.type = 'datetime-local';
+    this.dateInput.step = '1';
+    this.dateInput.className = 'date-input';
+    dateLabel.appendChild(this.dateInput);
+    row1.appendChild(dateLabel);
+
+    const applyBtn = document.createElement('button');
+    applyBtn.className = 'tl-btn';
+    applyBtn.textContent = 'Vai';
+    applyBtn.addEventListener('click', () => this.applyDate());
+    row1.appendChild(applyBtn);
+    this.dateInput.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') this.applyDate();
+    });
+
+    const nowBtn = document.createElement('button');
+    nowBtn.className = 'tl-btn';
+    nowBtn.textContent = t('tlNow');
+    nowBtn.addEventListener('click', () => this.cb.onNow());
+    row1.appendChild(nowBtn);
+
+    const rateWrap = document.createElement('div');
+    rateWrap.className = 'tl-rate';
+    this.slider = document.createElement('input');
+    this.slider.type = 'range';
+    this.slider.min = '0';
+    this.slider.max = '1000';
+    this.slider.step = '1';
+    this.slider.className = 'rate-slider';
+    this.slider.value = String(rateToSlider(state.rate));
+    this.slider.addEventListener('input', () => {
+      const rate = sliderToRate(Number(this.slider.value));
+      this.setRate(rate);
+      this.cb.onRate(rate);
+    });
+    this.rateLabel = document.createElement('span');
+    this.rateLabel.className = 'rate-label';
+    rateWrap.appendChild(this.slider);
+    rateWrap.appendChild(this.rateLabel);
+    row1.appendChild(rateWrap);
+    this.timelineEl.appendChild(row1);
+
+    const row2 = document.createElement('div');
+    row2.className = 'tl-row tl-row2';
+    const presetsLabel = document.createElement('span');
+    presetsLabel.className = 'tl-hint';
+    presetsLabel.textContent = `${t('tlRateLabel')}:`;
+    row2.appendChild(presetsLabel);
+    for (const p of RATE_PRESETS) {
+      const b = document.createElement('button');
+      b.className = 'tl-btn preset';
+      b.textContent = t(p.labelKey as StringKey);
+      b.dataset.rate = String(p.rate);
+      b.addEventListener('click', () => {
+        this.setRate(p.rate);
+        this.cb.onRate(p.rate);
+      });
+      row2.appendChild(b);
+      this.rateBtns.set(p.rate, b);
+    }
+    this.timelineEl.appendChild(row2);
+  }
+
+  private applyDate(): void {
+    const v = this.dateInput.value;
+    if (!v) return;
+    const iso = v.length === 16 ? `${v}:00Z` : `${v}Z`;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return;
+    this.cb.onSeek(d);
+  }
+
+  setFocus(id: string): void {
+    for (const [bid, btn] of this.bodyButtons) {
+      btn.classList.toggle('active', bid === id);
+    }
+    const active = this.bodyButtons.get(id);
+    active?.scrollIntoView({ block: 'nearest' });
+  }
+
+  setPaused(paused: boolean): void {
+    this.playBtn.textContent = paused ? `▶ ${t('tlPlay')}` : `⏸ ${t('tlPause')}`;
+    this.playBtn.classList.toggle('paused', paused);
+  }
+
+  setRate(rate: number): void {
+    if (document.activeElement !== this.slider) this.slider.value = String(rateToSlider(rate));
+    this.rateLabel.textContent = formatRate(rate);
+    for (const [r, b] of this.rateBtns) {
+      b.classList.toggle('active', Math.abs(r - rate) / Math.max(r, 1) < 0.005);
+    }
+  }
+
+  setFreeFly(on: boolean): void {
+    const input = this.toggleInputs.get('freeFly');
+    if (input) input.checked = on;
+    document.body.classList.toggle('freefly', on);
+    if (on) {
+      if (!document.getElementById('freefly-hint')) {
+        const hint = document.createElement('div');
+        hint.id = 'freefly-hint';
+        hint.textContent = t('freeFlyHelp');
+        document.getElementById('app')?.appendChild(hint);
+      }
+    } else {
+      document.getElementById('freefly-hint')?.remove();
+    }
+  }
+
+  setRealScale(on: boolean): void {
+    const input = this.toggleInputs.get('realScale');
+    if (input) input.checked = on;
+  }
+
+  setToggleChecked(key: ToggleKey, on: boolean): void {
+    const input = this.toggleInputs.get(key);
+    if (input) input.checked = on;
+  }
+
+  setDate(date: Date): void {
+    if (document.activeElement === this.dateInput) return;
+    const v = date.toISOString().slice(0, 19);
+    if (this.dateInput.value !== v) this.dateInput.value = v;
+  }
+
+  updateHud(d: HudData): void {
+    const focusEl = document.getElementById('hud-focus');
+    const dateEl = document.getElementById('hud-date');
+    const rateEl = document.getElementById('hud-rate');
+    const scaleEl = document.getElementById('hud-scale');
+    const camEl = document.getElementById('hud-cam');
+    if (focusEl) focusEl.textContent = d.focusName;
+    if (dateEl) dateEl.textContent = `${DATE_FMT.format(d.date)} UTC`;
+    if (rateEl) rateEl.textContent = d.paused ? `⏸ ${t('hudPaused')} · ${formatRate(d.rate)}` : `▶ ${formatRate(d.rate)}`;
+    if (scaleEl) scaleEl.textContent = d.realScale ? t('scaleReal') : t('scaleCompressed');
+    if (camEl) camEl.textContent = `${t('hudDistance')}: ${IT_NUM.format(d.camDist)} u`;
+  }
+
+  updateInfo(d: InfoData): void {
+    const rows: string[] = [];
+    rows.push(`<div class="info-row"><span>${t('hudSunDistance')}</span><b>${IT_NUM.format(d.sunDistAU)} UA · ${IT_INT.format(d.sunDistAU * 149597870.7)} km</b></div>`);
+    if (d.earthDistAU !== null && d.name !== 'Terra') {
+      rows.push(`<div class="info-row"><span>Distanza dalla Terra</span><b>${IT_NUM.format(d.earthDistAU)} UA</b></div>`);
+    }
+    rows.push(`<div class="info-row"><span>Raggio</span><b>${IT_INT.format(d.radiusKm)} km</b></div>`);
+    if (d.periodDays > 0) {
+      const years = d.periodDays / 365.25;
+      const per =
+        d.periodDays >= 365
+          ? `${IT_NUM.format(years)} anni (${IT_NUM.format(d.periodDays)} g)`
+          : `${IT_NUM.format(d.periodDays)} g`;
+      rows.push(`<div class="info-row"><span>Periodo orbitale</span><b>${per}</b></div>`);
+    }
+    if (d.rotationHours) {
+      rows.push(`<div class="info-row"><span>Rotazione</span><b>${IT_NUM.format(d.rotationHours)} h</b></div>`);
+    }
+    this.infoEl.innerHTML = `
+      <div class="info-head">
+        <span class="info-name">${d.name}</span>
+        ${d.approximate ? `<span class="badge" title="${t('approxOrbit')}">≈ ${t('approxOrbit')}</span>` : ''}
+      </div>
+      <div class="info-desc">${d.description}</div>
+      ${rows.join('')}
+    `;
+  }
+
+  updateLabels(items: LabelItem[], camera: THREE.Camera, width: number, height: number): void {
+    const seen = new Set<string>();
+    const v = new THREE.Vector3();
+    for (const it of items) {
+      seen.add(it.id);
+      let el = this.labelEls.get(it.id);
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'label';
+        el.dataset.id = it.id;
+        el.textContent = it.name;
+        el.addEventListener('click', () => this.cb.onFocus(it.id));
+        this.labelsEl.appendChild(el);
+        this.labelEls.set(it.id, el);
+      }
+      v.copy(it.pos).project(camera);
+      const visible = v.z < 1 && v.z > -1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05;
+      if (!visible) {
+        el.style.display = 'none';
+        continue;
+      }
+      const x = (v.x * 0.5 + 0.5) * width;
+      const y = (-v.y * 0.5 + 0.5) * height;
+      el.style.display = 'block';
+      el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`;
+    }
+    for (const [id, el] of this.labelEls) {
+      if (!seen.has(id)) el.style.display = 'none';
+    }
+  }
+
+  /** Nasconde tutte le etichette (toggle spento). */
+  hideLabels(): void {
+    for (const el of this.labelEls.values()) el.style.display = 'none';
+  }
+}

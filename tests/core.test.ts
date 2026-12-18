@@ -1,0 +1,211 @@
+import { describe, expect, it } from 'vitest';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { BODIES, getBody } from '../src/core/bodies';
+import { SimClock } from '../src/core/clock';
+import {
+  bodyHelioEqj,
+  earthIlluminationFromMoon,
+  len3,
+  moonIllumination,
+  moonOffsetEqj,
+  orbitalPeriodDays,
+  sampleOrbitEqj,
+  solveKepler,
+  sub3,
+} from '../src/core/ephemeris';
+import {
+  AU_KM,
+  displayHelio,
+  displayMoonOffset,
+  displayOrbitRadius,
+  displayRadius,
+  eqjToScene,
+} from '../src/core/scale';
+
+const D = (iso: string) => new Date(iso);
+
+describe('catalogo corpi e texture', () => {
+  it('ha 23 corpi con id unici e genitori validi', () => {
+    expect(BODIES.length).toBe(23);
+    const ids = new Set(BODIES.map((b) => b.id));
+    expect(ids.size).toBe(23);
+    for (const b of BODIES) {
+      if (b.kind === 'moon') {
+        expect(b.parent).toBeTruthy();
+        expect(ids.has(b.parent!)).toBe(true);
+      }
+    }
+    expect(getBody('moon').parent).toBe('earth');
+    expect(getBody('titan').parent).toBe('saturn');
+  });
+
+  it('tutte le texture richieste esistono in public/textures', () => {
+    const root = fileURLToPath(new URL('../public/textures/', import.meta.url));
+    const needed = new Set<string>([
+      '2k_earth_nightmap.jpg',
+      '2k_earth_clouds.jpg',
+      '2k_earth_specular_map.jpg',
+      '2k_saturn_ring_alpha.png',
+    ]);
+    for (const b of BODIES) if (b.texture) needed.add(b.texture);
+    for (const f of needed) expect(existsSync(root + f), `manca ${f}`).toBe(true);
+  });
+});
+
+describe('effemeridi', () => {
+  it('Terra: distanza eliocentrica nel range reale, afelio > perielio', () => {
+    const jan = len3(bodyHelioEqj('earth', D('2024-01-03T00:00:00Z')));
+    const jul = len3(bodyHelioEqj('earth', D('2024-07-05T00:00:00Z')));
+    expect(jan).toBeGreaterThan(0.98);
+    expect(jan).toBeLessThan(0.986);
+    expect(jul).toBeGreaterThan(1.015);
+    expect(jul).toBeLessThan(1.018);
+  });
+
+  it('Luna: distanza geocentrica tra ~356.000 e ~407.000 km', () => {
+    let min = Infinity;
+    let max = 0;
+    for (let i = 0; i < 60; i++) {
+      const d = new Date(Date.UTC(2024, 0, 1) + i * 0.5 * 86400000);
+      const km = len3(moonOffsetEqj(getBody('moon'), d)) * AU_KM;
+      min = Math.min(min, km);
+      max = Math.max(max, km);
+    }
+    expect(min).toBeGreaterThan(355000);
+    expect(min).toBeLessThan(365000);
+    expect(max).toBeGreaterThan(402000);
+    expect(max).toBeLessThan(408000);
+  });
+
+  it('Lune di Giove: distanze medie vicine ai valori reali (JupiterMoons)', () => {
+    const expectedKm: Record<string, number> = {
+      io: 421800,
+      europa: 671100,
+      ganymede: 1070400,
+      callisto: 1882700,
+    };
+    for (const [id, mean] of Object.entries(expectedKm)) {
+      let sum = 0;
+      for (let i = 0; i < 24; i++) {
+        const d = new Date(Date.UTC(2024, 0, 1) + i * 86400000);
+        sum += len3(moonOffsetEqj(getBody(id), d)) * AU_KM;
+      }
+      const avg = sum / 24;
+      expect(avg, id).toBeGreaterThan(mean * 0.97);
+      expect(avg, id).toBeLessThan(mean * 1.03);
+    }
+  });
+
+  it('fase lunare: novilunio 8 apr 2024 e plenilunio 25 mar 2024', () => {
+    const newMoon = D('2024-04-08T18:21:00Z');
+    const phaseNew = moonIllumination(
+      bodyHelioEqj('earth', newMoon),
+      moonOffsetEqj(getBody('moon'), newMoon),
+    );
+    expect(phaseNew).toBeLessThan(0.01);
+    const fullMoon = D('2024-03-25T07:00:00Z');
+    const phaseFull = moonIllumination(
+      bodyHelioEqj('earth', fullMoon),
+      moonOffsetEqj(getBody('moon'), fullMoon),
+    );
+    expect(phaseFull).toBeGreaterThan(0.99);
+  });
+
+  it('earthshine: Terra piena vista dalla Luna al novilunio', () => {
+    const newMoon = D('2024-04-08T18:21:00Z');
+    const v = earthIlluminationFromMoon(
+      bodyHelioEqj('earth', newMoon),
+      moonOffsetEqj(getBody('moon'), newMoon),
+    );
+    expect(v).toBeGreaterThan(0.99);
+  });
+
+  it('eclissi solare 8 apr 2024: Luna vicina alla direzione del Sole', () => {
+    const d = D('2024-04-08T18:21:00Z');
+    const earth = bodyHelioEqj('earth', d);
+    const moon = bodyHelioEqj('moon', d);
+    const toSun = { x: -earth.x, y: -earth.y, z: -earth.z };
+    const toMoon = sub3(moon, earth);
+    const cos =
+      (toSun.x * toMoon.x + toSun.y * toMoon.y + toSun.z * toMoon.z) /
+      (len3(toSun) * len3(toMoon));
+    expect(cos).toBeGreaterThan(0.9999);
+  });
+
+  it('solveKepler converge e orbite campionate coerenti', () => {
+    const E = solveKepler(1.2, 0.3);
+    expect(Math.abs(E - 0.3 * Math.sin(E) - 1.2)).toBeLessThan(1e-10);
+    for (const id of ['earth', 'mars', 'ceres', 'eris', 'haumea', 'titan']) {
+      const def = getBody(id);
+      const pts = sampleOrbitEqj(def, D('2024-01-01T00:00:00Z'), 64);
+      expect(pts.length, id).toBe(64);
+      for (const p of pts) expect(Number.isFinite(len3(p)) && len3(p) > 0, id).toBe(true);
+      expect(orbitalPeriodDays(def)).toBeGreaterThan(0);
+    }
+    expect(orbitalPeriodDays(getBody('earth'))).toBeCloseTo(365.256, 1);
+    expect(orbitalPeriodDays(getBody('moon'))).toBeCloseTo(27.32, 1);
+  });
+});
+
+describe('orologio di simulazione', () => {
+  it('avanza con rate, rispetta pausa e seek', () => {
+    const clock = new SimClock(D('2024-01-01T00:00:00Z'));
+    clock.setRate(60);
+    clock.tick(1000);
+    expect(clock.now().toISOString()).toBe('2024-01-01T00:01:00.000Z');
+    clock.pause();
+    clock.tick(1000);
+    expect(clock.now().toISOString()).toBe('2024-01-01T00:01:00.000Z');
+    clock.play();
+    clock.seek(D('2030-06-15T12:00:00Z'));
+    expect(clock.now().toISOString()).toBe('2030-06-15T12:00:00.000Z');
+    clock.toggle();
+    expect(clock.isPaused()).toBe(true);
+  });
+
+  it('limita il rate massimo e ignora delta negativi', () => {
+    const clock = new SimClock(D('2024-01-01T00:00:00Z'));
+    clock.setRate(1e30);
+    expect(clock.getRate()).toBe(SimClock.MAX_RATE);
+    clock.setRate(1);
+    clock.tick(-5000);
+    expect(clock.now().toISOString()).toBe('2024-01-01T00:00:00.000Z');
+  });
+});
+
+describe('scale e proiezioni', () => {
+  it('raggio orbitale compresso monotono e scala reale lineare', () => {
+    const radii = [0.39, 1, 5.2, 30, 100].map((au) => displayOrbitRadius(au, 'compressed'));
+    for (let i = 1; i < radii.length; i++) expect(radii[i]).toBeGreaterThan(radii[i - 1]);
+    expect(displayOrbitRadius(1, 'compressed')).toBeCloseTo(200, 6);
+    expect(displayOrbitRadius(2, 'real')).toBeCloseTo(200, 6);
+    expect(displayRadius(6371, 'compressed')).toBeGreaterThan(1);
+    expect(displayRadius(6371, 'real')).toBeLessThan(0.01);
+  });
+
+  it('mantiene la direzione EQJ e converte in scena Y-up', () => {
+    const p = { x: 1, y: 2, z: 3 };
+    expect(eqjToScene(p)).toEqual({ x: 1, y: 3, z: -2 });
+    const s = displayHelio(p, 'compressed');
+    const d = displayHelio(p, 'real');
+    const norm = (v: { x: number; y: number; z: number }) => {
+      const l = Math.hypot(v.x, v.y, v.z);
+      return { x: v.x / l, y: v.y / l, z: v.z / l };
+    };
+    expect(norm(s).x).toBeCloseTo(norm(d).x, 10);
+    expect(norm(s).y).toBeCloseTo(norm(d).y, 10);
+  });
+
+  it('offset delle lune fuori dal disco del genitore', () => {
+    const parentRadiusKm = getBody('earth').radiusKm;
+    const parentDisp = displayRadius(parentRadiusKm, 'compressed');
+    const rel = { x: 384400 / AU_KM, y: 0, z: 0 };
+    const off = displayMoonOffset(rel, parentRadiusKm, parentDisp, 'compressed');
+    expect(Math.hypot(off.x, off.y, off.z)).toBeGreaterThan(parentDisp * 1.5);
+    const real = displayMoonOffset(rel, parentRadiusKm, parentDisp, 'real');
+    const parentDispReal = displayRadius(parentRadiusKm, 'real');
+    expect(Math.hypot(real.x, real.y, real.z)).toBeCloseTo((384400 / AU_KM) * 100, 5);
+    expect(Math.hypot(real.x, real.y, real.z)).toBeGreaterThan(parentDispReal * 10);
+  });
+});

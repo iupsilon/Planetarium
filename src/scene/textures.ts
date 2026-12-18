@@ -1,0 +1,106 @@
+import * as THREE from 'three';
+
+/** Genera una texture procedurale di ripiego (nessuna rete). */
+function proceduralTexture(color: string, seed = 1): THREE.Texture {
+  const w = 512;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, w, h);
+  const img = ctx.getImageData(0, 0, w, h);
+  let s = seed * 9301 + 49297;
+  const rnd = () => {
+    s = (s * 9301 + 49297) % 233280;
+    return s / 233280;
+  };
+  for (let i = 0; i < img.data.length; i += 4) {
+    const n = (rnd() - 0.5) * 40;
+    img.data[i] = Math.max(0, Math.min(255, img.data[i] + n));
+    img.data[i + 1] = Math.max(0, Math.min(255, img.data[i + 1] + n * 0.9));
+    img.data[i + 2] = Math.max(0, Math.min(255, img.data[i + 2] + n * 0.8));
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+export interface TextureRequest {
+  /** nome file in public/textures */
+  file: string;
+  /** il file e' una mappa lineare (specular, alpha) e non va decodificato in sRGB */
+  linear?: boolean;
+  /** colore di ripiego se il download fallisce */
+  fallbackColor?: string;
+}
+
+export class TextureSet {
+  private map = new Map<string, THREE.Texture>();
+
+  get(file: string): THREE.Texture {
+    const t = this.map.get(file);
+    if (!t) return proceduralTexture('#777777');
+    return t;
+  }
+
+  set(file: string, tex: THREE.Texture): void {
+    this.map.set(file, tex);
+  }
+}
+
+/** Carica in parallelo tutte le texture richieste, con fallback procedurale. */
+export async function loadTextures(
+  baseUrl: string,
+  requests: TextureRequest[],
+  onProgress?: (done: number, total: number) => void,
+): Promise<TextureSet> {
+  const set = new TextureSet();
+  const loader = new THREE.TextureLoader();
+  const maxAniso = 8;
+  const base = `${baseUrl.replace(/\/$/, '')}/textures/`;
+  let done = 0;
+  await Promise.all(
+    requests.map(async (req) => {
+      try {
+        const tex = await loader.loadAsync(`${base}${req.file}`);
+        tex.colorSpace = req.linear ? THREE.NoColorSpace : THREE.SRGBColorSpace;
+        tex.anisotropy = maxAniso;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.needsUpdate = true;
+        set.set(req.file, tex);
+      } catch {
+        const fb = proceduralTexture(req.fallbackColor ?? '#8a8a8a', req.file.length);
+        set.set(req.file, fb);
+      } finally {
+        done++;
+        onProgress?.(done, requests.length);
+      }
+    }),
+  );
+  return set;
+}
+
+/** Texture radiale per il bagliore del Sole. */
+export function makeGlowTexture(): THREE.Texture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  g.addColorStop(0, 'rgba(255, 244, 214, 1)');
+  g.addColorStop(0.18, 'rgba(255, 214, 128, 0.75)');
+  g.addColorStop(0.42, 'rgba(255, 150, 60, 0.22)');
+  g.addColorStop(1, 'rgba(255, 120, 40, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}

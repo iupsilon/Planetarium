@@ -1,0 +1,143 @@
+# Planetarium — piano tecnico (v0, pre-intervista)
+
+Obiettivo: navigatore 3D del sistema solare in tempo reale, con effemeridi accurate,
+orbite visibili, controllo data/ora, time-lapse, camera libera e focus sui corpi,
+texture realistiche, luci notturne della Terra, luce lunare.
+
+Stato repo: vuoto (solo `.git`). Macchina: Linux x86_64, 8 core, 31 GB RAM,
+GPU Intel Iris Xe (Mesa 26.3, OpenGL 4.6, Vulkan disponibile), nessuna GPU dedicata.
+
+## 1. Stack consigliato
+
+| Livello | Scelta | Perché |
+|---|---|---|
+| Runtime | Browser (WebGL2 via Three.js) | iterazione shader immediata, gira su questa iGPU, distribuzione banale (URL o Tauri dopo) |
+| Linguaggio | TypeScript + Vite 8 | tipi sulle effemeridi, HMR, build statica |
+| Render | Three.js 0.187 | materiali, shader GLSL, texture, post-processing già pronti |
+| Effemeridi | `astronomy-engine` 2.1.19 (MIT) | posizioni Sole/Luna/pianeti + lune principali, VSOP87/ELP2000, vettori equatoriali/eclittici; nessun server |
+| Stato UI | segnali semplici (o `svelte` opzionale) | pannelli data/ora, time-lapse, focus |
+| Test | Vitest | confronto posizioni contro effemeridi JPL di riferimento |
+
+Alternative scartate:
+- **Rust + Bevy/wgpu**: più performance e precisione f64, ma shader + UI + asset pipeline costano 3–5× il tempo per lo stesso risultato visivo. Migrazione successiva possibile (la matematica resta).
+- **C++/OpenGL raw**: nessun vantaggio qui, solo lavoro.
+- **Unity/Godot**: ottimi, ma texture/shader custom e licenze asset più scomode; Godot 4 resta valida se serve desktop nativo.
+
+## 2. Problema centrale: scala
+
+Distanze 1e8–1e9 km contro raggi 1e3–7e4 km. Rapporto ~1e5.
+Soluzioni da adottare insieme:
+
+1. **Floating origin**: la camera è sempre a (0,0,0); i corpi si posizionano in coordinate
+   relative alla camera (o al corpo focalizzato) in f64 lato CPU, poi cast a f32 per la GPU.
+2. **Logarithmic depth buffer** (`logarithmicDepthBuffer: true`) per lo z-buffer su 12 ordini di grandezza.
+3. **Scala visiva configurabile**: raggio pianeti × `kRadius` (default ~10–50), distanze × `kDist`
+   con opzione di compressione logaritmica o "vera scala" per didattica.
+4. **LOD**: sfera base 64×64 segmenti vicino, 16×16 lontano; transizione per distanza.
+5. **Billboard di sicurezza**: oltre una soglia, marker + etichetta al posto della sfera (evita puntini invisibili).
+
+## 3. Effemeridi e orbite
+
+- `astronomy-engine` dà vettori equatoriali (J2000) per Sole, Luna, Mercurio…Nettuno, Plutone
+  e lune (Io, Europa, Ganimede, Callisto, Titano, Tritone, ecc. — verificare copertura per lune minori).
+- Pipeline per frame: `simTime` (Date) → vettore per corpo → matrice locale.
+- **Orbita disegnata**: due modalità
+  - *analitica*: elementi kepleriani (a, e, i, Ω, ω, M) → ellisse campionata 256 punti, aggiornata su cambio epoca;
+  - *empirica*: campionamento delle posizioni reali su ±1 periodo (gestisce perturbazioni e lune).
+  Default: empirica per le lune, analitica per i pianeti.
+- Verifica accuratezza: test contro tabelle JPL Horizons (errore atteso < 1 arcmin per i pianeti).
+
+## 4. Tempo
+
+`SimClock { epochUtc, rateSecondsPerSecond, paused }`.
+- `rate` a preset: 1× (reale), 60×, 3600× (1 h/s), 86400× (1 d/s), 2.6e6× (1 mese/s), 3.15e7× (1 anno/s) + slider.
+- Input data/ora: `<input type="datetime-local">` + pulsante "adesso" + preset (equinozio, eclissi note).
+- Il time-lapse non deve far esplodere l'integrazione: posizioni calcolate per istante assoluto, non integrate → nessun drift.
+- Scrub temporale: trascinamento su timeline = salto assoluto.
+
+## 5. Rendering realistico
+
+### Terra (requisito chiave)
+Shader custom su sfera:
+- `dayColor = texture(dayMap, uv) * max(dot(N, L), 0)`
+- `nightColor = texture(nightLights, uv) * smoothstep(0.05, -0.15, dot(N, L))` (luci solo lato notte)
+- termine morbido del terminatore (penombra) per evitare taglio netto
+- specular oceani da mask acqua + roughness
+- nuvole: layer sfera a raggio ×1.005, alpha da texture cloud, illuminate dallo stesso L
+- atmosfera: shell a raggio ×1.02, Fresnel + scattering approssimato (blu sul bordo, arancio al terminatore)
+- eclissi: ombra della Luna proiettata (cono) → oscuramento locale, e viceversa ombra Terra sulla Luna
+
+### Luna e "riflesso"
+- Luna: albedo (map), normal map, no atmosfera, earthshine sul lato buio (emissive tenue modulata dalla fase terrestre)
+- Luce lunare sulla Terra: fill light direzionale dal vettore Luna→Terra, colore freddo, intensità ∝ fase lunare × albedo. Serve a vedere i notturni "illuminati di luna".
+
+### Altri corpi
+- Mercurio/Marte: map + normal + bump crateri; Marte con calotte e tempeste di sabbia opzionali
+- Giove/Saturno: bande da texture + turbolenza procedurale leggera; Saturno con anelli (mesh anulare, texture radiali con alpha, ombra dell'ombra del pianeta sugli anelli)
+- Venere: nuvole giallastre, nessuna superficie visibile
+- Urano/Nettuno: tinte uniformi + bande deboli
+- Sole: emissive + bloom + corona sprite; luce principale dello scene graph
+- Stelle di fondo: catalogo HYG (≈120k stelle) come punti con colore da B-V
+
+### Asset (licenze)
+- NASA Blue Marble / Black Marble (pubblico dominio)
+- Solar System Scope textures (CC BY 4.0) — 2k/8k per pianeti e lune
+- HYG star database (CC BY-SA 4.0)
+- Preprocessing offline: conversione in `KTX2`/basis o WebP, mipmap, generazione normal map se assenti
+
+## 6. Camera e interazione
+
+- `OrbitControls` potenziato: orbita attorno al corpo focalizzato, non all'origine
+- Doppio click / click su corpo → focus con transizione interpolata (0.8 s ease)
+- Zoom: distanza minima = raggio × 1.5, massima = 50 UA; velocità zoom ∝ distanza (log)
+- Free-fly opzionale (WASD) per "muovermi" come chiesto
+- HUD: nome corpo, distanza dalla camera, distanza dal Sole, fase, tempo trascorso
+- Mini-mappa / lista corpi laterale con ricerca
+
+## 7. Architettura file
+
+```
+src/
+  main.ts
+  core/clock.ts          # SimClock, rate, seek
+  core/ephemeris.ts      # wrapper astronomy-engine, cache per istante
+  core/scale.ts          # conversioni AU/km → unità scena, floating origin
+  scene/bodies.ts        # definizione corpi (dati statici: raggio, rotazione, texture)
+  scene/sun.ts
+  scene/planet.ts        # mesh + LOD
+  scene/earth.ts         # shader giorno/notte/atmosfera
+  scene/moon.ts
+  scene/rings.ts
+  scene/orbits.ts
+  scene/stars.ts
+  shaders/earth.vert|frag, atmosphere.frag, rings.frag
+  ui/panel.ts            # data/ora, rate, focus, toggles
+  ui/hud.ts
+assets/textures/…
+docs/
+```
+
+## 8. Milestone
+
+| # | Contenuto | Verifica |
+|---|---|---|
+| M0 | Vite+TS+Three, sfera, camera, log-depth | `npm run dev` apre scena |
+| M1 | Effemeridi reali pianeti + orbite + focus | test posizioni vs Horizons |
+| M2 | Clock, data/ora, time-lapse, timeline | test rate e seek |
+| M3 | Texture pianeti + Sole + stelle | screenshot |
+| M4 | Terra giorno/notte/luci città/atmosfera | screenshot terminatore |
+| M5 | Lune principali + luce lunare + earthshine | screenshot fase |
+| M6 | Anelli Saturno, eclissi, LOD, polish | screenshot + perf > 45 fps |
+| M7 | Packaging (build statica, opz. Tauri desktop) | artefatto |
+
+## 9. Rischi
+
+- Precisione `f32` a distanze enormi → mitigato da floating origin
+- Lune minori non coperte da `astronomy-engine` → fallback elementi kepleriani approssimati, dichiarato in UI
+- Texture 8k su iGPU (Iris Xe, memoria condivisa) → default 2k, 8k opzionale
+- WebGL2 vs WebGPU: WebGPU darebbe compute shader, ma supporto ancora variabile → WebGL2 ora
+- Accuratezza vs bellezza: posizioni reali, dimensioni scalate → toggle "scala reale"
+
+## 10. Decisioni aperte (intervista)
+
+Vedi domande in chat / `docs/01-INTERVISTA.md`.
