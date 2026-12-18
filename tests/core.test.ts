@@ -3,7 +3,19 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { BODIES, getBody } from '../src/core/bodies';
 import { SimClock } from '../src/core/clock';
+import {
+  COMET_BY_ID,
+  cometPeriodDays,
+  cometState,
+  jdToDate,
+  sampleCometOrbitEqjAU,
+} from '../src/core/comets';
 import { nextLunarEclipse, nextSolarEclipse } from '../src/core/eclipses';
+import {
+  SAT_BY_ID,
+  sampleSatelliteOrbit,
+  satelliteStateEqj,
+} from '../src/core/satellites';
 import {
   bodyHelioEqj,
   earthIlluminationFromMoon,
@@ -137,6 +149,60 @@ describe('effemeridi', () => {
       (toSun.x * toMoon.x + toSun.y * toMoon.y + toSun.z * toMoon.z) /
       (len3(toSun) * len3(toMoon));
     expect(cos).toBeGreaterThan(0.9999);
+  });
+
+  it('satelliti artificiali: ISS e Tiangong in orbita bassa (SGP4)', () => {
+    const d = D('2026-12-18T12:00:00Z');
+    const iss = SAT_BY_ID.get('sat-iss')!;
+    const st = satelliteStateEqj(iss, d);
+    expect(st).not.toBeNull();
+    const rKm = len3(st!.offsetEqjAU) * AU_KM;
+    expect(rKm).toBeGreaterThan(6700);
+    expect(rKm).toBeLessThan(7000);
+    expect(st!.altitudeKm).toBeGreaterThan(340);
+    expect(st!.altitudeKm).toBeLessThan(480);
+    expect(st!.speedKmS).toBeGreaterThan(7);
+    expect(st!.speedKmS).toBeLessThan(8);
+    expect(st!.periodMin).toBeGreaterThan(90);
+    expect(st!.periodMin).toBeLessThan(96);
+
+    const css = SAT_BY_ID.get('sat-css')!;
+    const stCss = satelliteStateEqj(css, d);
+    expect(stCss).not.toBeNull();
+    expect(len3(stCss!.offsetEqjAU) * AU_KM).toBeGreaterThan(6600);
+
+    const orbit = sampleSatelliteOrbit(iss, d, 24);
+    expect(orbit.length).toBe(24);
+    for (const p of orbit) expect(len3(p) * AU_KM).toBeGreaterThan(6600);
+
+    const im = SAT_BY_ID.get('sat-iss')!;
+    expect(im.line1.startsWith('1 ')).toBe(true);
+  });
+
+  it('comete: perielio, orbite ellittiche/iperboliche e sampling', () => {
+    const encke = COMET_BY_ID.get('comet-2p')!;
+    expect(cometPeriodDays(encke) / 365.25).toBeCloseTo(3.3, 1);
+    const tp = jdToDate(encke.tpJd);
+    const near = cometState(encke, new Date(tp.getTime() + 60000));
+    expect(near.rAU).toBeCloseTo(encke.q, 2);
+    const orbit = sampleCometOrbitEqjAU(encke, 60, 40);
+    expect(orbit.length).toBe(40);
+    expect(len3(orbit[0])).toBeCloseTo(encke.q, 3);
+
+    const hyp = COMET_BY_ID.get('comet-c2023a3')!;
+    expect(cometPeriodDays(hyp)).toBe(0);
+    const now = cometState(hyp, D('2026-12-18T00:00:00Z'));
+    expect(Number.isFinite(now.rAU)).toBe(true);
+    expect(now.rAU).toBeGreaterThan(0);
+    const hOrbit = sampleCometOrbitEqjAU(hyp, 60, 32);
+    expect(hOrbit.length).toBe(32);
+    for (const p of hOrbit) expect(len3(p)).toBeLessThanOrEqual(60.1);
+
+    for (const c of COMET_BY_ID.values()) {
+      const s = cometState(c, D('2026-12-18T00:00:00Z'));
+      expect(Number.isFinite(s.rAU)).toBe(true);
+      expect(s.rAU).toBeGreaterThan(0);
+    }
   });
 
   it('trova le prossime eclissi solare e lunare dal 18 dic 2026', () => {

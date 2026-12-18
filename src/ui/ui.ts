@@ -3,12 +3,23 @@
 
 import * as THREE from 'three';
 import { BODIES, getBody, type BodyDef } from '../core/bodies';
+import { COMETS } from '../core/comets';
 import { RATE_PRESETS, SimClock } from '../core/clock';
 import type { EclipseKind } from '../core/eclipses';
+import { SATELLITES } from '../core/satellites';
 import { formatRate } from '../core/scale';
 import { t, type StringKey } from '../i18n';
 
-export type ToggleKey = 'orbits' | 'labels' | 'realScale' | 'clouds' | 'nightLights' | 'moonLight' | 'freeFly';
+export type ToggleKey =
+  | 'orbits'
+  | 'labels'
+  | 'realScale'
+  | 'clouds'
+  | 'nightLights'
+  | 'moonLight'
+  | 'satellites'
+  | 'comets'
+  | 'freeFly';
 
 export interface UiCallbacks {
   onFocus(id: string): void;
@@ -33,17 +44,27 @@ export interface UiState {
   clouds: boolean;
   nightLights: boolean;
   moonLight: boolean;
+  satellites: boolean;
+  comets: boolean;
+}
+
+export interface InfoRow {
+  label: string;
+  value: string;
 }
 
 export interface InfoData {
   name: string;
   description: string;
-  approximate: boolean;
-  radiusKm: number;
-  sunDistAU: number;
-  earthDistAU: number | null;
-  periodDays: number;
-  rotationHours: number | null;
+  approximate?: boolean;
+  /** righe generiche (satelliti/comete) */
+  rows?: InfoRow[];
+  /** campi dei corpi naturali */
+  radiusKm?: number;
+  sunDistAU?: number;
+  earthDistAU?: number | null;
+  periodDays?: number;
+  rotationHours?: number | null;
 }
 
 export interface HudData {
@@ -109,8 +130,16 @@ const ORBIT_DOT: Record<string, string> = {
   haumea: '#9bc4c9',
 };
 
+interface PanelBody {
+  id: string;
+  name: string;
+  approximate?: boolean;
+  color?: string;
+}
+
 export class Ui {
   private bodyButtons = new Map<string, HTMLButtonElement>();
+  private targetNames = new Map<string, string>();
   private labelEls = new Map<string, HTMLDivElement>();
   private hudEl: HTMLElement;
   private panelEl: HTMLElement;
@@ -135,10 +164,22 @@ export class Ui {
     this.buildHud();
     this.buildPanel(state);
     this.buildTimeline(state);
+    this.syncPanelClearance();
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => this.syncPanelClearance()).observe(this.timelineEl);
+    }
+    window.addEventListener('resize', () => this.syncPanelClearance());
     this.setFocus(state.focusedId);
     this.setPaused(state.paused);
     this.setRate(state.rate);
     this.setFreeFly(state.freeFly);
+  }
+
+  /** Spazio inferiore del pannello = altezza reale della timeline, così non si sovrappongono. */
+  private syncPanelClearance(): void {
+    const rect = this.timelineEl.getBoundingClientRect();
+    const clearance = Math.max(96, Math.round(window.innerHeight - rect.top + 12));
+    document.documentElement.style.setProperty('--tl-clearance', `${clearance}px`);
   }
 
   private buildHud(): void {
@@ -161,13 +202,13 @@ export class Ui {
     `;
   }
 
-  private makeBodyButton(def: BodyDef): HTMLButtonElement {
+  private makeBodyButton(def: PanelBody): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.className = 'body-item';
     btn.dataset.id = def.id;
     const dot = document.createElement('span');
     dot.className = 'dot';
-    dot.style.background = ORBIT_DOT[def.id] ?? '#9fb0c8';
+    dot.style.background = def.color ?? ORBIT_DOT[def.id] ?? '#9fb0c8';
     const name = document.createElement('span');
     name.className = 'body-name';
     name.textContent = def.name;
@@ -203,18 +244,47 @@ export class Ui {
     const list = document.createElement('div');
     list.className = 'body-list';
 
-    const groups: { title?: string; defs: BodyDef[] }[] = [
-      { defs: BODIES.filter((b) => b.kind === 'star') },
-      { title: t('groupPlanets'), defs: BODIES.filter((b) => b.kind === 'planet') },
-      { title: t('groupDwarfs'), defs: BODIES.filter((b) => b.kind === 'dwarf') },
+    const toPanel = (b: BodyDef): PanelBody => ({
+      id: b.id,
+      name: b.name,
+      approximate: b.approximate,
+    });
+    const groups: { title?: string; defs: PanelBody[] }[] = [
+      { defs: BODIES.filter((b) => b.kind === 'star').map(toPanel) },
+      {
+        title: t('groupPlanets'),
+        defs: BODIES.filter((b) => b.kind === 'planet').map(toPanel),
+      },
+      {
+        title: t('groupDwarfs'),
+        defs: BODIES.filter((b) => b.kind === 'dwarf').map(toPanel),
+      },
     ];
     const parentIds = [...new Set(BODIES.filter((b) => b.kind === 'moon').map((b) => b.parent!))];
     for (const pid of parentIds) {
       groups.push({
         title: `${t('groupMoonsPrefix')} ${getBody(pid).name}`,
-        defs: BODIES.filter((b) => b.parent === pid),
+        defs: BODIES.filter((b) => b.parent === pid).map(toPanel),
       });
     }
+    groups.push({
+      title: t('groupSatellites'),
+      defs: SATELLITES.map((s) => ({
+        id: s.id,
+        name: s.name,
+        approximate: s.approximate,
+        color: s.color,
+      })),
+    });
+    groups.push({
+      title: t('groupComets'),
+      defs: COMETS.map((c) => ({
+        id: c.id,
+        name: c.name,
+        approximate: c.approximate,
+        color: c.color,
+      })),
+    });
     const filterGroups: { titleEl?: HTMLElement; buttons: HTMLButtonElement[] }[] = [];
     for (const g of groups) {
       let titleEl: HTMLElement | undefined;
@@ -226,6 +296,7 @@ export class Ui {
       }
       const buttons: HTMLButtonElement[] = [];
       for (const def of g.defs) {
+        this.targetNames.set(def.id, def.name);
         const btn = this.makeBodyButton(def);
         buttons.push(btn);
         list.appendChild(btn);
@@ -237,8 +308,9 @@ export class Ui {
       for (const grp of filterGroups) {
         let any = false;
         for (const btn of grp.buttons) {
-          const def = getBody(btn.dataset.id!);
-          const show = !q || normalizeText(`${def.name} ${def.id}`).includes(q);
+          const id = btn.dataset.id!;
+          const name = this.targetNames.get(id) ?? '';
+          const show = !q || normalizeText(`${name} ${id}`).includes(q);
           btn.style.display = show ? '' : 'none';
           if (show) any = true;
         }
@@ -262,6 +334,8 @@ export class Ui {
       { key: 'clouds', label: 'optClouds', checked: state.clouds },
       { key: 'nightLights', label: 'optNightLights', checked: state.nightLights },
       { key: 'moonLight', label: 'optMoonLight', checked: state.moonLight },
+      { key: 'satellites', label: 'optSatellites', checked: state.satellites },
+      { key: 'comets', label: 'optComets', checked: state.comets },
       { key: 'freeFly', label: 'optFreeFly', checked: state.freeFly },
     ];
     for (const td of toggleDefs) {
@@ -479,24 +553,36 @@ export class Ui {
 
   updateInfo(d: InfoData): void {
     const rows: string[] = [];
-    rows.push(`<div class="info-row"><span>${t('hudSunDistance')}</span><b>${IT_NUM.format(d.sunDistAU)} UA · ${IT_INT.format(d.sunDistAU * 149597870.7)} km</b></div>`);
-    if (d.earthDistAU !== null && d.name !== 'Terra') {
-      const dist = d.earthDistAU < 0.01
-        ? `${IT_INT.format(d.earthDistAU * 149597870.7)} km`
-        : `${IT_NUM.format(d.earthDistAU)} UA`;
-      rows.push(`<div class="info-row"><span>${t('infoEarthDistance')}</span><b>${dist}</b></div>`);
-    }
-    rows.push(`<div class="info-row"><span>${t('infoRadius')}</span><b>${IT_INT.format(d.radiusKm)} km</b></div>`);
-    if (d.periodDays > 0) {
-      const years = d.periodDays / 365.25;
-      const per =
-        d.periodDays >= 365
-          ? `${IT_NUM.format(years)} anni (${IT_NUM.format(d.periodDays)} g)`
-          : `${IT_NUM.format(d.periodDays)} g`;
-      rows.push(`<div class="info-row"><span>${t('infoPeriod')}</span><b>${per}</b></div>`);
-    }
-    if (d.rotationHours) {
-      rows.push(`<div class="info-row"><span>${t('infoRotation')}</span><b>${IT_NUM.format(d.rotationHours)} h</b></div>`);
+    if (d.rows) {
+      for (const r of d.rows) {
+        rows.push(
+          `<div class="info-row"><span>${r.label}</span><b>${r.value}</b></div>`,
+        );
+      }
+    } else {
+      if (d.sunDistAU !== undefined) {
+        rows.push(`<div class="info-row"><span>${t('hudSunDistance')}</span><b>${IT_NUM.format(d.sunDistAU)} UA · ${IT_INT.format(d.sunDistAU * 149597870.7)} km</b></div>`);
+      }
+      if (d.earthDistAU !== undefined && d.earthDistAU !== null && d.name !== 'Terra') {
+        const dist = d.earthDistAU < 0.01
+          ? `${IT_INT.format(d.earthDistAU * 149597870.7)} km`
+          : `${IT_NUM.format(d.earthDistAU)} UA`;
+        rows.push(`<div class="info-row"><span>${t('infoEarthDistance')}</span><b>${dist}</b></div>`);
+      }
+      if (d.radiusKm !== undefined) {
+        rows.push(`<div class="info-row"><span>${t('infoRadius')}</span><b>${IT_INT.format(d.radiusKm)} km</b></div>`);
+      }
+      if (d.periodDays !== undefined && d.periodDays > 0) {
+        const years = d.periodDays / 365.25;
+        const per =
+          d.periodDays >= 365
+            ? `${IT_NUM.format(years)} anni (${IT_NUM.format(d.periodDays)} g)`
+            : `${IT_NUM.format(d.periodDays)} g`;
+        rows.push(`<div class="info-row"><span>${t('infoPeriod')}</span><b>${per}</b></div>`);
+      }
+      if (d.rotationHours) {
+        rows.push(`<div class="info-row"><span>${t('infoRotation')}</span><b>${IT_NUM.format(d.rotationHours)} h</b></div>`);
+      }
     }
     this.infoEl.innerHTML = `
       <div class="info-head">

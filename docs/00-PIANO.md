@@ -16,6 +16,7 @@ OpenGL 4.6, Vulkan disponibile), nessuna GPU dedicata.
 | Linguaggio | TypeScript + Vite 8 | tipi sulle effemeridi, HMR, build statica |
 | Render | Three.js 0.187 | materiali, shader GLSL, texture, post-processing già pronti |
 | Effemeridi | `astronomy-engine` 2.1.19 (MIT) | posizioni Sole/Luna/pianeti + lune principali, VSOP87/ELP2000, vettori equatoriali/eclittici; nessun server |
+| Satelliti artificiali | `satellite.js` 5.x (MIT) | propagazione SGP4 da TLE reali inclusi come snapshot |
 | Stato UI | segnali semplici (o `svelte` opzionale) | pannelli data/ora, time-lapse, focus |
 | Test | Vitest | confronto posizioni contro effemeridi JPL di riferimento |
 
@@ -148,8 +149,11 @@ Vedi domande in chat / `docs/01-INTERVISTA.md`.
 Implementato e verificato con `tsc --noEmit`, `vitest run` (19 test) e build Vite:
 
 - **Core**: `src/core/clock.ts` (SimClock, preset 1×…1 secolo/s, pausa, seek),
-  `bodies.ts` (23 corpi: Sole, 8 pianeti, Luna, 8 lune principali, 5 nane; elementi
-  kepleriani approssimati marcati `≈` per lune minori e nane), `ephemeris.ts`
+  `bodies.ts` (23 corpi naturali: Sole, 8 pianeti, Luna, 8 lune principali, 5 nane;
+  elementi kepleriani approssimati marcati `≈` per lune minori e nane),
+  `satellites.ts` (10 satelliti artificiali con TLE reali e SGP4),
+  `comets.ts` (8 comete con elementi JPL SBDB, orbite ellittiche/iperboliche),
+  `ephemeris.ts`
   (`astronomy-engine`: HelioVector, GeoMoon, JupiterMoons, illuminazione Luna/Terra,
   GMST, campionamento orbite), `scale.ts` (compressione `200·AU^0.55` e raggi
   `0.28·km^0.30`, offset lune, modalità reale `100 u/AU`), `descriptions.ts`.
@@ -161,11 +165,11 @@ Implementato e verificato con `tsc --noEmit`, `vitest run` (19 test) e build Vit
   volo libero WASD+mouse+rotella, reset vista.
 - **UI**: `ui/ui.ts` + `style.css` in italiano: HUD, pannello corpi con ricerca
   testuale per nome/id, opzioni (orbite, etichette, scala reale, nuvole, luci
-  notturne, luce lunare, volo libero), scheda corpo, timeline con data/ora UTC,
-  slider velocità, preset time-lapse e pulsanti **Prossima eclissi solare/lunare**
-  (salto al picco, pausa automatica, focus su Terra o Luna). Stato condivisibile
-  via URL (`t`, `focus`, `mode`, `rate`, `paused`, `orbits`, `labels`, `clouds`,
-  `night`, `moon`, `fly`).
+  notturne, luce lunare, satelliti artificiali, comete, volo libero), scheda corpo,
+  timeline con data/ora UTC, slider velocità, preset time-lapse e pulsanti
+  **Prossima eclissi solare/lunare** (salto al picco, pausa automatica, focus su
+  Terra o Luna). Stato condivisibile via URL (`t`, `focus`, `mode`, `rate`,
+  `paused`, `orbits`, `labels`, `clouds`, `night`, `moon`, `sats`, `comets`, `fly`).
 - **Lato notte terrestre**: le luci delle città vengono estratte dalla Black Marble
   con una maschera di luminanza; il fondo bluastro della texture viene rimosso,
   così la parte in ombra resta nera. Il riflesso lunare è solo speculare sugli
@@ -176,4 +180,20 @@ Implementato e verificato con `tsc --noEmit`, `vitest run` (19 test) e build Vit
 - **Test**: `tests/core.test.ts` su catalogo, effemeridi (perielio/afelio, distanze
   lune, fasi, earthshine, eclissi), confronto pianeti nani con vettori JPL Horizons,
   istantanea condivisa, GMST, orbite, limiti del clock, slider velocità, scale,
-  ricerca della prossima eclissi solare/lunare.
+  ricerca della prossima eclissi solare/lunare, satelliti artificiali (SGP4/TLE:
+  ISS, Tiangong, Hubble, NOAA-20, GOES-16, Terra, Landsat 9, Aqua, GPS, Envisat)
+  e comete (Kepler: Halley, Encke, Pons-Brooks, Olbers, 67P, C/2023 A3,
+  C/2024 G3, C/2025 A6), con orbite, ricerca, focus e scheda dedicata.
+- **Layout sempre visibile**: pannello flessibile con lista scorrevole, opzioni,
+  scheda e piè di pagina/reset sempre visibili; la timeline non copre il pannello
+  e si compatta sotto i 1180px.
+
+### Comete e satelliti artificiali
+
+- **Satelliti artificiali**: TLE reali (snapshot CelesTrak 2026-12-18) propagati
+  con SGP4 (`satellite.js`), convertiti da TEME a equatoriali J2000. Orbite
+  geocentriche locali alla Terra (visibili con Terra o satellite focalizzato).
+  Senza rete l'app usa lo snapshot incluso; l'accuratezza cala lontano dall'epoca TLE.
+- **Comete**: elementi orbitali eliocentrici JPL SBDB, propagazione kepleriana a
+  due corpi (ellittica e iperbolica), orbite eliocentriche centrate sul Sole.
+  Approssimazione senza perturbazioni planetarie. Voci marcate `≈`.

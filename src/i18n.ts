@@ -13,11 +13,19 @@ export const it = {
   groupPlanets: 'Pianeti',
   groupDwarfs: 'Pianeti nani',
   groupMoonsPrefix: 'Satelliti di',
+  groupSatellites: 'Satelliti artificiali',
+  groupComets: 'Comete',
 
   infoEarthDistance: 'Distanza dalla Terra',
   infoRadius: 'Raggio',
   infoPeriod: 'Periodo orbitale',
   infoRotation: 'Rotazione',
+  infoAltitude: 'Quota',
+  infoSpeed: 'Velocità',
+  infoEpoch: 'Epoca TLE',
+  infoEccentricity: 'Eccentricità',
+  infoNextPerihelion: 'Prossimo perielio',
+  infoNotPeriodic: 'Non periodica',
 
   optOrbits: 'Orbite',
   optLabels: 'Etichette',
@@ -26,6 +34,8 @@ export const it = {
   optClouds: 'Nuvole terrestri',
   optNightLights: 'Luci notturne',
   optMoonLight: 'Luce lunare',
+  optSatellites: 'Satelliti artificiali',
+  optComets: 'Comete',
 
   tlPlay: 'Play',
   tlPause: 'Pausa',

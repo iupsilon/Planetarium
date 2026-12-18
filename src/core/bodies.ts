@@ -3,8 +3,14 @@
 // Luna terrestre: GeoMoon (ELP2000). Lune di Giove: JupiterMoons.
 // Pianeti nani e lune minori: elementi kepleriani J2000 approssimati (dichiarato in UI).
 
-export type BodyKind = 'star' | 'planet' | 'dwarf' | 'moon';
-export type EphemerisModel = 'astronomy' | 'geo-moon' | 'jupiter-moons' | 'kepler';
+export type BodyKind = 'star' | 'planet' | 'dwarf' | 'moon' | 'satellite' | 'comet';
+export type EphemerisModel =
+  | 'astronomy'
+  | 'geo-moon'
+  | 'jupiter-moons'
+  | 'kepler'
+  | 'tle'
+  | 'comet-kepler';
 
 export interface KeplerElements {
   /** semiasse maggiore: AU per pianeti nani, km per lune */

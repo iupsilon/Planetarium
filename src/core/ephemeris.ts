@@ -32,7 +32,7 @@ export const cross3 = (a: Vec3, b: Vec3): Vec3 => ({
 
 const DEG = Math.PI / 180;
 const JD_J2000 = 2451545.0;
-const K_GAUSS = 0.01720209895; // rad/giorno (sqrt GM_sun in AU^1.5/giorno)
+export const K_GAUSS = 0.01720209895; // rad/giorno (sqrt GM_sun in AU^1.5/giorno)
 const OBLIQUITY = 23.4392911 * DEG;
 
 export function julianDay(date: Date): number {

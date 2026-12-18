@@ -2,19 +2,33 @@ import * as THREE from 'three';
 import './style.css';
 import { BODIES, BODY_BY_ID, getBody } from './core/bodies';
 import { SimClock } from './core/clock';
+import {
+  COMET_BY_ID,
+  cometHelioEqjAU,
+  cometPeriodDays,
+  nextPerihelionDate,
+} from './core/comets';
 import { nextLunarEclipse, nextSolarEclipse, type EclipseKind } from './core/eclipses';
 import {
   bodyHelioEqj,
   len3,
   orbitalPeriodDays,
   sub3,
-  type Vec3,
 } from './core/ephemeris';
+import { SAT_BY_ID, satellitePeriodMin } from './core/satellites';
+import { AU_KM } from './core/scale';
 import { DESCRIPTIONS } from './core/descriptions';
+import { t } from './i18n';
 import { SolarSystem } from './scene/solarSystem';
 import { CameraController } from './scene/camera';
 import { loadTextures, type TextureRequest } from './scene/textures';
-import { Ui, type LabelItem, type ToggleKey, type UiState } from './ui/ui';
+import { Ui, type InfoRow, type LabelItem, type ToggleKey, type UiState } from './ui/ui';
+
+const isKnownTarget = (id: string): boolean =>
+  BODY_BY_ID.has(id) || SAT_BY_ID.has(id) || COMET_BY_ID.has(id);
+
+const fmtNum = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 });
+const fmtInt = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 0 });
 
 async function main(): Promise<void> {
   const canvas = document.getElementById('scene') as HTMLCanvasElement;
@@ -22,13 +36,15 @@ async function main(): Promise<void> {
   const params = new URLSearchParams(location.search);
 
   const requestedFocus = params.get('focus');
-  const focus = requestedFocus && BODY_BY_ID.has(requestedFocus) ? requestedFocus : 'sun';
+  const focus = requestedFocus && isKnownTarget(requestedFocus) ? requestedFocus : 'sun';
   const mode = params.get('mode') === 'real' ? 'real' : 'compressed';
   const orbits = params.get('orbits') !== '0';
   const labelsOn = params.get('labels') !== '0';
   const clouds = params.get('clouds') !== '0';
   const nightOn = params.get('night') !== '0';
   const moonOn = params.get('moon') !== '0';
+  const satellitesOn = params.get('sats') !== '0';
+  const cometsOn = params.get('comets') !== '0';
   const fly = params.get('fly') === '1';
   const rateParam = Number(params.get('rate'));
   const startRate = Number.isFinite(rateParam) && rateParam >= 1 ? Math.min(rateParam, SimClock.MAX_RATE) : 1;
@@ -96,6 +112,8 @@ async function main(): Promise<void> {
     nightLights: nightOn,
     clouds,
     moonLight: moonOn,
+    satellites: satellitesOn,
+    comets: cometsOn,
   });
 
   let showLabels = labelsOn;
@@ -112,6 +130,8 @@ async function main(): Promise<void> {
     clouds,
     nightLights: nightOn,
     moonLight: moonOn,
+    satellites: satellitesOn,
+    comets: cometsOn,
   };
 
   let ui!: Ui;
@@ -137,6 +157,8 @@ async function main(): Promise<void> {
       if (!system.cloudsOn) p.set('clouds', '0');
       if (!system.nightLightsOn) p.set('night', '0');
       if (!system.moonLightOn) p.set('moon', '0');
+      if (!system.satellitesOn) p.set('sats', '0');
+      if (!system.cometsOn) p.set('comets', '0');
       if (controller.freeFly) p.set('fly', '1');
       history.replaceState(null, '', `?${p.toString()}`);
     }, 350);
@@ -192,6 +214,12 @@ async function main(): Promise<void> {
         case 'moonLight':
           system.setToggles({ moonLightOn: on });
           break;
+        case 'satellites':
+          system.setToggles({ satellitesOn: on });
+          break;
+        case 'comets':
+          system.setToggles({ cometsOn: on });
+          break;
       }
       scheduleUrl();
     },
@@ -219,7 +247,7 @@ async function main(): Promise<void> {
   ui = new Ui(callbacks, uiState);
   controller.setClickFocus((id) => callbacks.onFocus(id));
 
-  if (requestedFocus && BODY_BY_ID.has(requestedFocus)) {
+  if (requestedFocus && isKnownTarget(requestedFocus)) {
     controller.focus(focus, true);
   } else {
     controller.focus('sun', true);
@@ -260,12 +288,95 @@ async function main(): Promise<void> {
   });
 
   // --- dati per HUD/scheda ---
-  const auxVec = (id: string, date: Date): Vec3 => bodyHelioEqj(id, date);
-
   const updateInfo = (date: Date) => {
-    const def = getBody(controller.focusId);
-    const helio = auxVec(def.id, date);
-    const earthHelio = auxVec('earth', date);
+    const id = controller.focusId;
+    const node = system.getNode(id);
+    const earthHelio = bodyHelioEqj('earth', date);
+
+    if (node.satDef) {
+      const sat = node.satDef;
+      const st = node.satState;
+      const ok = st?.ok === true;
+      const rows: InfoRow[] = [];
+      const alt = ok ? st!.altitudeKm : null;
+      if (alt !== null) rows.push({ label: t('infoAltitude'), value: `${fmtInt.format(alt)} km` });
+      const periodMin = ok ? st!.periodMin : satellitePeriodMin(sat);
+      if (periodMin > 0) {
+        const value =
+          periodMin >= 120
+            ? `${fmtNum.format(periodMin / 60)} h (${fmtNum.format(periodMin)} min)`
+            : `${fmtNum.format(periodMin)} min`;
+        rows.push({ label: t('infoPeriod'), value });
+      }
+      if (ok && st!.speedKmS > 0) {
+        rows.push({ label: t('infoSpeed'), value: `${fmtNum.format(st!.speedKmS)} km/s` });
+      }
+      const earthDistAU = len3(sub3(node.helioEqjAU, earthHelio));
+      rows.push({
+        label: t('infoEarthDistance'),
+        value: `${fmtInt.format(earthDistAU * AU_KM)} km`,
+      });
+      if (ok) {
+        rows.push({
+          label: t('infoEpoch'),
+          value: `${st!.epoch.toISOString().slice(0, 16).replace('T', ' ')} UTC`,
+        });
+      }
+      ui.updateInfo({
+        name: sat.name,
+        description: sat.description,
+        approximate: sat.approximate,
+        rows,
+      });
+      return;
+    }
+
+    if (node.cometDef) {
+      const comet = node.cometDef;
+      const p = cometHelioEqjAU(comet, date);
+      const sunAU = len3(p);
+      const earthAU = len3(sub3(p, earthHelio));
+      const period = cometPeriodDays(comet);
+      const rows: InfoRow[] = [
+        {
+          label: t('hudSunDistance'),
+          value: `${fmtNum.format(sunAU)} UA · ${fmtInt.format(sunAU * AU_KM)} km`,
+        },
+        {
+          label: t('infoEarthDistance'),
+          value:
+            earthAU < 0.01
+              ? `${fmtInt.format(earthAU * AU_KM)} km`
+              : `${fmtNum.format(earthAU)} UA`,
+        },
+        { label: t('infoEccentricity'), value: fmtNum.format(comet.e) },
+      ];
+      if (period > 0) {
+        rows.push({
+          label: t('infoPeriod'),
+          value:
+            period >= 365
+              ? `${fmtNum.format(period / 365.25)} anni (${fmtNum.format(period)} g)`
+              : `${fmtNum.format(period)} g`,
+        });
+      } else {
+        rows.push({ label: t('infoPeriod'), value: t('infoNotPeriodic') });
+      }
+      const next = nextPerihelionDate(comet, date);
+      if (next) {
+        rows.push({ label: t('infoNextPerihelion'), value: next.toISOString().slice(0, 10) });
+      }
+      ui.updateInfo({
+        name: comet.name,
+        description: comet.description,
+        approximate: comet.approximate,
+        rows,
+      });
+      return;
+    }
+
+    const def = getBody(id);
+    const helio = node.helioEqjAU;
     const sunDistAU = len3(helio);
     const earthDistAU = def.id === 'earth' ? null : len3(sub3(helio, earthHelio));
     ui.updateInfo({
@@ -283,9 +394,10 @@ async function main(): Promise<void> {
   const itemsForLabels = (): LabelItem[] => {
     const out: LabelItem[] = [];
     const focusId = controller.focusId;
-    for (const def of BODIES) {
-      const node = system.nodes.get(def.id)!;
-      if (def.kind === 'moon') {
+    for (const node of system.nodes.values()) {
+      const def = node.def;
+      if (!node.group.visible) continue;
+      if (def.kind === 'moon' || def.kind === 'satellite') {
         if (focusId !== def.parent && focusId !== def.id) continue;
       }
       out.push({ id: def.id, name: def.name, pos: node.renderPos, kind: def.kind });
@@ -317,7 +429,7 @@ async function main(): Promise<void> {
         date,
         rate: clock.getRate(),
         paused: clock.isPaused(),
-        focusName: getBody(controller.focusId).name,
+        focusName: system.getNode(controller.focusId).def.name,
         realScale: system.mode === 'real',
         camDist: camera.position.distanceTo(node.renderPos),
       });

@@ -97,8 +97,19 @@ export class CameraController {
     if (dir.lengthSq() < 1e-12) dir.set(0.4, 0.35, 1);
     dir.normalize();
 
-    const kindMul = node.def.kind === 'star' ? 4.8 : node.def.kind === 'moon' ? 5.5 : 4.4;
-    const dist = Math.max(node.radius * kindMul, node.radius + 1e-5);
+    const kindMul =
+      node.def.kind === 'star'
+        ? 4.8
+        : node.def.kind === 'moon'
+          ? 5.5
+          : node.def.kind === 'satellite'
+            ? 5.5
+            : node.def.kind === 'comet'
+              ? 55
+              : 4.4;
+    const dist = node.satDef
+      ? Math.max(node.radius * kindMul, this.system.getNode('earth').radius * 2.4)
+      : Math.max(node.radius * kindMul, node.radius + 1e-5);
     this.controls.minDistance = node.radius * 1.12;
     this.controls.maxDistance = MAX_VIEW_DISTANCE;
 
@@ -123,7 +134,7 @@ export class CameraController {
   private systemRadius(): number {
     let maxR = 0;
     for (const node of this.system.nodes.values()) {
-      if (node.def.kind === 'moon' || node.def.kind === 'star') continue;
+      if (node.def.kind === 'moon' || node.def.kind === 'star' || node.satDef) continue;
       maxR = Math.max(maxR, node.pos.length() + node.radius);
       const line = node.orbitLine;
       if (!line) continue;
