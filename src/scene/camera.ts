@@ -46,8 +46,19 @@ export class CameraController {
     this.controls.enablePan = true;
     this.camera.position.set(-380, 260, 620);
     this.controls.target.set(0, 0, 0);
+    // Se l'utente interagisce durante la transizione, la si completa subito:
+    // orbita, zoom e pan restano riferiti al corpo focalizzato, mai al Sole.
     this.controls.addEventListener('start', () => {
+      if (!this.tween) return;
+      const tw = this.tween;
+      const node = this.system.nodes.get(this.focusId);
       this.tween = null;
+      if (node) {
+        this.camera.position.copy(node.pos).addScaledVector(tw.dir, tw.dist);
+        this.controls.target.copy(node.pos);
+        this.prevFocusPos.copy(node.pos);
+        this.controls.update();
+      }
     });
 
     this.onFreeFlyChange = opts.onFreeFlyChange;
