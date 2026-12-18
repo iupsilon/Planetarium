@@ -1,11 +1,12 @@
-# Planetarium — piano tecnico (v0, pre-intervista)
+# Planetarium — piano tecnico (v1, implementato)
 
 Obiettivo: navigatore 3D del sistema solare in tempo reale, con effemeridi accurate,
 orbite visibili, controllo data/ora, time-lapse, camera libera e focus sui corpi,
 texture realistiche, luci notturne della Terra, luce lunare.
 
-Stato repo: vuoto (solo `.git`). Macchina: Linux x86_64, 8 core, 31 GB RAM,
-GPU Intel Iris Xe (Mesa 26.3, OpenGL 4.6, Vulkan disponibile), nessuna GPU dedicata.
+Stato repo: app implementata in `src/`, test in `tests/`, build Vite in `dist/`.
+Macchina: Linux x86_64, 8 core, 31 GB RAM, GPU Intel Iris Xe (Mesa 26.3,
+OpenGL 4.6, Vulkan disponibile), nessuna GPU dedicata.
 
 ## 1. Stack consigliato
 
