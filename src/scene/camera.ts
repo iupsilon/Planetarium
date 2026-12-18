@@ -18,12 +18,14 @@ export class CameraController {
   readonly controls: OrbitControls;
   focusId = 'sun';
   freeFly = false;
+  private detached = false;
   private tween: Tween | null = null;
   private prevFocusPos = new THREE.Vector3();
   private keys = new Set<string>();
   private yaw = 0;
   private pitch = 0;
   private dragging = false;
+  private panPending = false;
   private ptrX = 0;
   private ptrY = 0;
   private onClickFocus?: (id: string) => void;
@@ -82,6 +84,7 @@ export class CameraController {
     if (!node) return;
     if (this.freeFly) this.setFreeFly(false);
     this.focusId = id;
+    this.detached = false;
     this.system.setFocused(id);
 
     const dir = this.camera.position.clone().sub(this.controls.target);
@@ -116,6 +119,7 @@ export class CameraController {
   resetView(): void {
     const sun = this.system.nodes.get('sun')!;
     this.focusId = 'sun';
+    this.detached = false;
     this.system.setFocused('sun');
     this.controls.minDistance = sun.radius * 1.12;
     this.controls.maxDistance = 9000;
@@ -168,6 +172,8 @@ export class CameraController {
       if (!this.freeFly) {
         this.ptrX = ev.clientX;
         this.ptrY = ev.clientY;
+        // Pan (tasto destro o Ctrl/Shift + sinistro): candidato alla vista libera.
+        this.panPending = ev.button === 2 || (ev.button === 0 && (ev.ctrlKey || ev.metaKey || ev.shiftKey));
         return;
       }
       this.dragging = true;
@@ -176,7 +182,13 @@ export class CameraController {
       this.dom.setPointerCapture(ev.pointerId);
     });
     this.dom.addEventListener('pointermove', (ev) => {
-      if (!this.freeFly || !this.dragging) return;
+      if (!this.freeFly) {
+        if (this.panPending && Math.hypot(ev.clientX - this.ptrX, ev.clientY - this.ptrY) > 2) {
+          this.detached = true;
+        }
+        return;
+      }
+      if (!this.dragging) return;
       const dx = ev.clientX - this.ptrX;
       const dy = ev.clientY - this.ptrY;
       this.ptrX = ev.clientX;
@@ -186,6 +198,7 @@ export class CameraController {
       this.camera.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ'));
     });
     this.dom.addEventListener('pointerup', (ev) => {
+      this.panPending = false;
       if (this.freeFly) {
         this.dragging = false;
         try {
@@ -195,8 +208,8 @@ export class CameraController {
         }
         return;
       }
-      // click (non drag) su un corpo -> focus
-      if (!this.onClickFocus) return;
+      // click (non drag, tasto sinistro) su un corpo -> focus
+      if (!this.onClickFocus || ev.button !== 0) return;
       const dx = ev.clientX - this.ptrX;
       const dy = ev.clientY - this.ptrY;
       if (Math.hypot(dx, dy) > 5) return;
@@ -285,10 +298,12 @@ export class CameraController {
       return;
     }
 
-    // insegui il corpo: trasla camera e target del suo spostamento
-    const delta = node.pos.clone().sub(this.prevFocusPos);
-    this.camera.position.add(delta);
-    this.controls.target.add(delta);
+    // insegui il corpo finché la vista non viene staccata con il pan libero
+    if (!this.detached) {
+      const delta = node.pos.clone().sub(this.prevFocusPos);
+      this.camera.position.add(delta);
+      this.controls.target.add(delta);
+    }
     this.prevFocusPos.copy(node.pos);
     this.controls.update();
   }

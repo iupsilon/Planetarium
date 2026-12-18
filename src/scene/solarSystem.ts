@@ -253,7 +253,7 @@ export class SolarSystem {
       opacity: node.def.kind === 'moon' ? 0.38 : 0.6,
       depthWrite: false,
     });
-    const line = new THREE.Line(geo, mat);
+    const line = new THREE.LineLoop(geo, mat);
     line.frustumCulled = false;
     this.scene.add(line);
     node.orbitLine = line;
@@ -413,6 +413,10 @@ export class SolarSystem {
       }
       node.pos.set(p.x, p.y, p.z);
       node.group.position.copy(node.pos);
+      if (def.kind === 'moon' && node.orbitLine) {
+        // linea lunare in coordinate locali: segue il genitore ogni frame
+        node.orbitLine.position.copy(this.nodes.get(def.parent!)!.pos);
+      }
     }
 
     // 3) rotazioni e orientamenti
@@ -508,19 +512,16 @@ export class SolarSystem {
       const n = Math.min(pts.length, attr.count);
       const arr = attr.array as Float32Array;
       for (let k = 0; k < n; k++) {
-        let p: Vec3;
-        if (def.kind === 'moon') {
-          const parent = this.nodes.get(def.parent!)!;
-          const off = displayMoonOffset(
-            pts[k],
-            getBody(def.parent!).radiusKm,
-            parent.radius,
-            this.mode,
-          );
-          p = { x: parent.pos.x + off.x, y: parent.pos.y + off.y, z: parent.pos.z + off.z };
-        } else {
-          p = displayHelio(pts[k], this.mode);
-        }
+        // le lune sono in coordinate locali rispetto al genitore
+        const p =
+          def.kind === 'moon'
+            ? displayMoonOffset(
+                pts[k],
+                getBody(def.parent!).radiusKm,
+                this.nodes.get(def.parent!)!.radius,
+                this.mode,
+              )
+            : displayHelio(pts[k], this.mode);
         arr[k * 3] = p.x;
         arr[k * 3 + 1] = p.y;
         arr[k * 3 + 2] = p.z;
