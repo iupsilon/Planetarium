@@ -327,7 +327,7 @@ export class SolarSystem {
       const r = displayRadius(node.def.radiusKm, this.mode);
       node.radius = r;
       node.mesh.scale.setScalar(r);
-      if (node.atmosphereMesh) node.atmosphereMesh.scale.setScalar(r * 1.035);
+      if (node.atmosphereMesh) node.atmosphereMesh.scale.setScalar(r * 1.022);
       if (node.ringMesh) {
         node.ringMesh.scale.setScalar(r);
         const mat = node.ringMesh.material as THREE.ShaderMaterial;
@@ -475,7 +475,6 @@ export class SolarSystem {
       if (!node || !node.ringMesh) continue;
       const mat = node.ringMesh.material as THREE.ShaderMaterial;
       (mat.uniforms.uPlanetCenter.value as THREE.Vector3).copy(node.pos);
-      mat.uniforms.uSunPos.value;
       // anelli nel piano equatoriale del pianeta
       const qFlat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
       node.ringMesh.quaternion.copy(node.tintQuat).multiply(qFlat);

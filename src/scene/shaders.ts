@@ -3,6 +3,8 @@
 // Usano coordinate di scena; la geometria reale (AU) serve per eclissi e luce lunare.
 
 export const PLANET_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
 varying vec2 vUv;
 varying vec3 vNormalW;
 varying vec3 vWorldPos;
@@ -12,10 +14,13 @@ void main() {
   vWorldPos = wp.xyz;
   vNormalW = normalize(mat3(modelMatrix) * normal);
   gl_Position = projectionMatrix * viewMatrix * wp;
+  #include <logdepthbuf_vertex>
 }
 `;
 
 export const PLANET_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
 uniform sampler2D uMap;
 uniform float uHasMap;
 uniform vec3 uTint;
@@ -44,11 +49,14 @@ void main() {
   vec3 base = uHasMap > 0.5 ? texture2D(uMap, vUv).rgb * uTint : uColor;
   vec3 col = base * (ndl * shade * 1.08 + uAmbient);
   gl_FragColor = vec4(col, 1.0);
+  #include <logdepthbuf_fragment>
   #include <colorspace_fragment>
 }
 `;
 
 export const SUN_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
 uniform sampler2D uMap;
 uniform float uBoost;
 varying vec2 vUv;
@@ -57,11 +65,14 @@ void main() {
   vec3 col = tex * uBoost;
   col += vec3(1.0, 0.55, 0.18) * dot(tex, vec3(0.33)) * 0.35;
   gl_FragColor = vec4(col, 1.0);
+  #include <logdepthbuf_fragment>
   #include <colorspace_fragment>
 }
 `;
 
 export const EARTH_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
 uniform sampler2D uDayMap;
 uniform sampler2D uNightMap;
 uniform sampler2D uCloudMap;
@@ -108,28 +119,28 @@ void main() {
   float ndlm = max(dot(N, Lm), 0.0);
   float moonPowered = uMoonLight * uMoonStrength;
   vec3 moonColor = vec3(0.72, 0.80, 1.0) * moonPowered;
-  vec3 moonDiffuse = dayCol * ndlm * moonColor * 0.55;
+  vec3 moonDiffuse = dayCol * ndlm * moonColor * 0.16;
 
   // Luci delle citta' solo sul lato notte; attenuate dalla luce lunare
   float nightMask = 1.0 - smoothstep(-0.18, 0.10, ndl);
   vec3 lights = nightTex * vec3(1.45, 1.18, 0.72) * uNightIntensity;
-  lights *= nightMask * (1.0 - 0.30 * moonPowered);
+  lights *= nightMask * (1.0 - 0.12 * moonPowered);
 
   // Riflessi speculari su oceani: Sole e Luna
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 H = normalize(L + V);
-  float specSun = pow(max(dot(N, H), 0.0), 80.0) * ocean * max(ndl, 0.0) * shade;
+  float specSun = pow(max(dot(N, H), 0.0), 110.0) * ocean * max(ndl, 0.0) * shade;
   vec3 Hm = normalize(Lm + V);
-  float specMoon = pow(max(dot(N, Hm), 0.0), 45.0) * ocean * ndlm * moonPowered * 0.5;
+  float specMoon = pow(max(dot(N, Hm), 0.0), 70.0) * ocean * ndlm * moonPowered * 0.34;
 
   vec3 surf = lit + moonDiffuse + lights;
-  surf += vec3(1.0, 0.95, 0.85) * specSun * 1.5;
+  surf += vec3(1.0, 0.95, 0.85) * specSun * 1.0;
   surf += vec3(0.75, 0.85, 1.0) * specMoon;
 
   // Nuvole (layer separato come opzione): albedo bianco, ombra giorno/notte
   float cloudA = smoothstep(0.05, 0.55, cloudTex) * uClouds;
   vec3 cloudLit = vec3(1.0) * max(ndl, 0.0) * sunColor * shade * 0.92
-                + moonColor * 0.25 + vec3(0.008, 0.012, 0.02);
+                + moonColor * 0.12 + vec3(0.008, 0.012, 0.02);
   vec3 col = mix(surf, cloudLit, cloudA * 0.90);
 
   // Bordo atmosferico Fresnel
@@ -137,11 +148,14 @@ void main() {
   col += vec3(0.25, 0.45, 0.9) * fres * (0.20 + 0.80 * max(ndl, 0.0));
 
   gl_FragColor = vec4(col, 1.0);
+  #include <logdepthbuf_fragment>
   #include <colorspace_fragment>
 }
 `;
 
 export const MOON_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
 uniform sampler2D uMap;
 uniform vec3 uTint;
 uniform vec3 uSunPos;
@@ -176,7 +190,7 @@ void main() {
   float darkMask = 1.0 - smoothstep(-0.25, 0.10, ndl);
   vec3 toEarthDir = normalize(uEarthRelReal);
   float ndle = max(dot(N, toEarthDir), 0.0);
-  vec3 earthCol = vec3(0.58, 0.72, 1.0) * uEarthShine * 0.20;
+  vec3 earthCol = vec3(0.58, 0.72, 1.0) * uEarthShine * 0.30;
   vec3 earthLit = albedo * earthCol * (0.35 + 0.65 * ndle) * darkMask;
 
   // Bordo debole
@@ -184,11 +198,14 @@ void main() {
   lit += albedo * vec3(0.12, 0.12, 0.14) * fres * max(ndl, 0.0);
 
   gl_FragColor = vec4(lit + earthLit, 1.0);
+  #include <logdepthbuf_fragment>
   #include <colorspace_fragment>
 }
 `;
 
 export const ATMOSPHERE_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
 uniform vec3 uColor;
 uniform vec3 uSunPos;
 uniform float uStrength;
@@ -198,15 +215,18 @@ void main() {
   vec3 N = normalize(vNormalW);
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 L = normalize(uSunPos - vWorldPos);
-  float rim = pow(1.0 - abs(dot(N, V)), 2.6);
+  float rim = pow(1.0 - abs(dot(N, V)), 3.2);
   float sunSide = smoothstep(-0.35, 0.45, dot(N, L));
-  vec3 col = uColor * rim * sunSide * uStrength * 1.5;
+  vec3 col = uColor * rim * sunSide * uStrength * 1.05;
   gl_FragColor = vec4(col, 1.0);
+  #include <logdepthbuf_fragment>
   #include <colorspace_fragment>
 }
 `;
 
 export const RING_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
 varying vec2 vLocal;
 varying vec3 vWorldPos;
 void main() {
@@ -214,10 +234,13 @@ void main() {
   vec4 wp = modelMatrix * vec4(position, 1.0);
   vWorldPos = wp.xyz;
   gl_Position = projectionMatrix * viewMatrix * wp;
+  #include <logdepthbuf_vertex>
 }
 `;
 
 export const RING_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
 uniform sampler2D uMap;
 uniform vec3 uTint;
 uniform vec3 uSunPos;
@@ -248,11 +271,14 @@ void main() {
   }
   vec3 col = tex.rgb * uTint * (0.30 + 0.70 * shadow);
   gl_FragColor = vec4(col, tex.a * uOpacity);
+  #include <logdepthbuf_fragment>
   #include <colorspace_fragment>
 }
 `;
 
 export const STAR_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
 attribute float size;
 attribute vec3 starColor;
 varying vec3 vColor;
@@ -260,16 +286,20 @@ void main() {
   vColor = starColor;
   gl_PointSize = size;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  #include <logdepthbuf_vertex>
 }
 `;
 
 export const STAR_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
 varying vec3 vColor;
 void main() {
   vec2 c = gl_PointCoord - vec2(0.5);
   float d = length(c);
   float alpha = smoothstep(0.5, 0.0, d);
   gl_FragColor = vec4(vColor, alpha);
+  #include <logdepthbuf_fragment>
   #include <colorspace_fragment>
 }
 `;

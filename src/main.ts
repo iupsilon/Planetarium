@@ -167,6 +167,7 @@ async function main(): Promise<void> {
         case 'realScale':
           system.setMode(on ? 'real' : 'compressed');
           controller.onScaleModeChanged();
+          controller.focus(controller.focusId);
           ui.setRealScale(on);
           break;
         case 'clouds':

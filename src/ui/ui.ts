@@ -423,7 +423,10 @@ export class Ui {
     const rows: string[] = [];
     rows.push(`<div class="info-row"><span>${t('hudSunDistance')}</span><b>${IT_NUM.format(d.sunDistAU)} UA · ${IT_INT.format(d.sunDistAU * 149597870.7)} km</b></div>`);
     if (d.earthDistAU !== null && d.name !== 'Terra') {
-      rows.push(`<div class="info-row"><span>Distanza dalla Terra</span><b>${IT_NUM.format(d.earthDistAU)} UA</b></div>`);
+      const dist = d.earthDistAU < 0.01
+        ? `${IT_INT.format(d.earthDistAU * 149597870.7)} km`
+        : `${IT_NUM.format(d.earthDistAU)} UA`;
+      rows.push(`<div class="info-row"><span>Distanza dalla Terra</span><b>${dist}</b></div>`);
     }
     rows.push(`<div class="info-row"><span>Raggio</span><b>${IT_INT.format(d.radiusKm)} km</b></div>`);
     if (d.periodDays > 0) {
