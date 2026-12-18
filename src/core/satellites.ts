@@ -1,5 +1,8 @@
 // Satelliti artificiali noti attorno alla Terra.
-// TLE reali (CelesTrak, snapshot 2026-12-18) propagati con SGP4 (satellite.js).
+// TLE reali (CelesTrak, snapshot 2026-12-18) propagati con SGP4 (satellite.js)
+// entro ±30 giorni dall'epoca; oltre si usa un fallback kepleriano O(1) dagli
+// elementi medi del TLE, perché il loop di risonanza deep-space di SGP4 cresce
+// linearmente con l'epoca (fino a decine di ms per chiamata).
 // La posizione TEME viene ruotata in equatoriali J2000 (EQJ) con astronomy-engine.
 // Senza rete l'app usa lo snapshot incluso; fuori epoca il TLE e' meno preciso.
 
@@ -16,16 +19,6 @@ export interface SatDef {
   description: string;
   color: string;
   approximate?: boolean;
-}
-
-export interface SatelliteState {
-  /** offset geocentrico EQJ in AU */
-  offsetEqjAU: Vec3;
-  altitudeKm: number;
-  speedKmS: number;
-  periodMin: number;
-  epoch: Date;
-  tleAgeDays: number;
 }
 
 export const SATELLITES: SatDef[] = [
@@ -143,74 +136,222 @@ export const SATELLITES: SatDef[] = [
 
 export const SAT_BY_ID: ReadonlyMap<string, SatDef> = new Map(SATELLITES.map((s) => [s.id, s]));
 
-const satRecs = new Map<string, satellite.SatRec>();
+/** Oltre questa distanza dall'epoca il TLE non è più affidabile: si usa un fallback kepleriano. */
+export const TLE_VALID_DAYS = 30;
+const MU_EARTH_KM3_S2 = 398600.8; // WGS-72, come satellite.js
+const MIN_MS_PER_DAY = 86400000;
+const MIN_MS_PER_MIN = 60000;
 
-function getSatRec(def: SatDef): satellite.SatRec {
-  let rec = satRecs.get(def.id);
-  if (!rec) {
-    rec = satellite.twoline2satrec(def.line1, def.line2);
-    satRecs.set(def.id, rec);
-  }
-  return rec;
+export type SatellitePropagation = 'sgp4' | 'kepler';
+
+export interface SatellitePosition {
+  offsetEqjAU: Vec3;
+  mode: SatellitePropagation;
 }
 
-function jdToDate(jd: number): Date {
-  return new Date((jd - 2440587.5) * 86400000);
+export interface SatelliteState extends SatellitePosition {
+  altitudeKm: number;
+  speedKmS: number;
+  periodMin: number;
+  epoch: Date;
+  tleAgeDays: number;
+}
+
+/** Contesto condiviso per un istante: una sola rotazione EQD→EQJ per frame. */
+export interface SatelliteFrame {
+  dateMs: number;
+  rot: Astronomy.RotationMatrix;
+  gmst: number;
+}
+
+export function makeSatelliteFrame(date: Date): SatelliteFrame {
+  const dateMs = date.getTime();
+  const time = Astronomy.MakeTime(date);
+  return {
+    dateMs,
+    rot: Astronomy.Rotation_EQD_EQJ(time),
+    gmst: satellite.gstime(date),
+  };
+}
+
+interface SatCache {
+  rec: satellite.SatRec;
+  epochMs: number;
+  epoch: Date;
+  periodMin: number;
+  /** Elementi TLE medi per il fallback a due corpi. */
+  aKm: number;
+  e: number;
+  iRad: number;
+  nodeRad: number;
+  argpRad: number;
+  m0Rad: number;
+  nRadMin: number;
+}
+
+const satCache = new Map<string, SatCache>();
+
+function getSatCache(def: SatDef): SatCache {
+  let cache = satCache.get(def.id);
+  if (!cache) {
+    const rec = satellite.twoline2satrec(def.line1, def.line2);
+    const epochMs = (rec.jdsatepoch - 2440587.5) * MIN_MS_PER_DAY;
+    const periodMin = rec.no > 0 ? (2 * Math.PI) / rec.no : 0;
+    const nRadSec = rec.no / 60;
+    const aKm = nRadSec > 0 ? Math.cbrt(MU_EARTH_KM3_S2 / (nRadSec * nRadSec)) : 0;
+    cache = {
+      rec,
+      epochMs,
+      epoch: new Date(epochMs),
+      periodMin,
+      aKm,
+      e: rec.ecco,
+      iRad: rec.inclo,
+      nodeRad: rec.nodeo,
+      argpRad: rec.argpo,
+      m0Rad: rec.mo,
+      nRadMin: rec.no,
+    };
+    satCache.set(def.id, cache);
+  }
+  return cache;
+}
+
+function solveKepler(M: number, e: number): number {
+  const twoPi = Math.PI * 2;
+  let m = M % twoPi;
+  if (m > Math.PI) m -= twoPi;
+  else if (m < -Math.PI) m += twoPi;
+  let E = m + e * Math.sin(m);
+  for (let i = 0; i < 12; i++) {
+    const d = (E - e * Math.sin(E) - m) / (1 - e * Math.cos(E));
+    E -= d;
+    if (Math.abs(d) < 1e-12) break;
+  }
+  return E;
+}
+
+interface TemeState {
+  x: number;
+  y: number;
+  z: number;
+  speedKmS: number;
+  mode: SatellitePropagation;
+}
+
+/**
+ * Propaga in TEME (km). Dentro ±TLE_VALID_DAYS usa SGP4; fuori usa Keplero
+ * a due corpi dagli elementi medi del TLE (O(1), evita il loop di risonanza
+ * deep-space di SGP4 che cresce linearmente con l'epoca).
+ */
+function propagateTeme(cache: SatCache, dateMs: number): TemeState | null {
+  const ageDays = (dateMs - cache.epochMs) / MIN_MS_PER_DAY;
+  if (Math.abs(ageDays) <= TLE_VALID_DAYS) {
+    const pv = satellite.sgp4(cache.rec, ageDays * 1440);
+    const p = pv.position;
+    if (p && typeof p !== 'boolean') {
+      const v = pv.velocity && typeof pv.velocity !== 'boolean' ? pv.velocity : null;
+      return {
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        speedKmS: v ? Math.hypot(v.x, v.y, v.z) : 0,
+        mode: 'sgp4',
+      };
+    }
+  }
+
+  const { aKm, e } = cache;
+  if (!(aKm > 0) || !(e >= 0 && e < 1)) return null;
+  const tsinceMin = (dateMs - cache.epochMs) / MIN_MS_PER_MIN;
+  const E = solveKepler(cache.m0Rad + cache.nRadMin * tsinceMin, e);
+  const cE = Math.cos(E);
+  const sE = Math.sin(E);
+  const xp = aKm * (cE - e);
+  const yp = aKm * Math.sqrt(1 - e * e) * sE;
+  const cw = Math.cos(cache.argpRad);
+  const sw = Math.sin(cache.argpRad);
+  const cO = Math.cos(cache.nodeRad);
+  const sO = Math.sin(cache.nodeRad);
+  const ci = Math.cos(cache.iRad);
+  const si = Math.sin(cache.iRad);
+  const x1 = xp * cw - yp * sw;
+  const y1 = xp * sw + yp * cw;
+  const y2 = y1 * ci;
+  const z2 = y1 * si;
+  const x = x1 * cO - y2 * sO;
+  const y = x1 * sO + y2 * cO;
+  const z = z2;
+  const r = Math.hypot(x, y, z);
+  const v2 = MU_EARTH_KM3_S2 * (2 / r - 1 / aKm);
+  return { x, y, z, speedKmS: v2 > 0 ? Math.sqrt(v2) : 0, mode: 'kepler' };
+}
+
+/** Ruota un vettore EQD in EQJ (stessa convenzione di Astronomy.RotateVector) e lo converte in AU. */
+function rotateEqjAU(rot: Astronomy.RotationMatrix, x: number, y: number, z: number): Vec3 {
+  const r = rot.rot;
+  return {
+    x: (r[0][0] * x + r[1][0] * y + r[2][0] * z) / AU_KM,
+    y: (r[0][1] * x + r[1][1] * y + r[2][1] * z) / AU_KM,
+    z: (r[0][2] * x + r[1][2] * y + r[2][2] * z) / AU_KM,
+  };
 }
 
 /** Periodo orbitale in minuti ricavato dal moto medio TLE. */
 export function satellitePeriodMin(def: SatDef): number {
-  const rec = getSatRec(def);
-  if (!(rec.no > 0)) return 0;
-  return (2 * Math.PI) / rec.no;
+  return getSatCache(def).periodMin;
 }
 
-/** Stato del satellite alla data indicata (offset EQJ relativo alla Terra). */
-export function satelliteStateEqj(def: SatDef, date: Date): SatelliteState | null {
-  const rec = getSatRec(def);
-  const pv = satellite.propagate(rec, date);
-  if (!pv.position || typeof pv.position === 'boolean') return null;
-  const p = pv.position;
-  const v = pv.velocity && typeof pv.velocity !== 'boolean' ? pv.velocity : null;
+/** Posizione geocentrica EQJ in AU + modello usato, con frame condiviso opzionale. */
+export function satellitePositionEqjAU(
+  def: SatDef,
+  date: Date,
+  frame?: SatelliteFrame,
+): SatellitePosition | null {
+  const f = frame ?? makeSatelliteFrame(date);
+  const tm = propagateTeme(getSatCache(def), f.dateMs);
+  if (!tm) return null;
+  return { offsetEqjAU: rotateEqjAU(f.rot, tm.x, tm.y, tm.z), mode: tm.mode };
+}
 
-  // TEME (ECI) -> equatoriali di data -> equatoriali J2000 (EQJ)
-  const time = Astronomy.MakeTime(date);
-  const rot = Astronomy.Rotation_EQD_EQJ(time);
-  const eqj = Astronomy.RotateVector(rot, new Astronomy.Vector(p.x, p.y, p.z, time));
-
-  const gmst = satellite.gstime(date);
-  const geo = satellite.eciToGeodetic(p, gmst);
-  const epoch = jdToDate(rec.jdsatepoch);
-
+/** Stato completo (posizione, quota, velocità) alla data indicata. */
+export function satelliteStateEqj(
+  def: SatDef,
+  date: Date,
+  frame?: SatelliteFrame,
+): SatelliteState | null {
+  const f = frame ?? makeSatelliteFrame(date);
+  const cache = getSatCache(def);
+  const tm = propagateTeme(cache, f.dateMs);
+  if (!tm) return null;
+  const geo = satellite.eciToGeodetic({ x: tm.x, y: tm.y, z: tm.z }, f.gmst);
   return {
-    offsetEqjAU: {
-      x: eqj.x / AU_KM,
-      y: eqj.y / AU_KM,
-      z: eqj.z / AU_KM,
-    },
+    offsetEqjAU: rotateEqjAU(f.rot, tm.x, tm.y, tm.z),
+    mode: tm.mode,
     altitudeKm: geo.height,
-    speedKmS: v ? Math.hypot(v.x, v.y, v.z) : 0,
-    periodMin: rec.no > 0 ? (2 * Math.PI) / rec.no : 0,
-    epoch,
-    tleAgeDays: (date.getTime() - epoch.getTime()) / 86400000,
+    speedKmS: tm.speedKmS,
+    periodMin: cache.periodMin,
+    epoch: cache.epoch,
+    tleAgeDays: (f.dateMs - cache.epochMs) / MIN_MS_PER_DAY,
   };
 }
 
 /** Posizione geocentrica EQJ in AU (utile ai test e alla UI). */
 export function satelliteOffsetEqjAU(def: SatDef, date: Date): Vec3 | null {
-  return satelliteStateEqj(def, date)?.offsetEqjAU ?? null;
+  return satellitePositionEqjAU(def, date)?.offsetEqjAU ?? null;
 }
 
-/** Campiona un'orbita completa a partire da `date` (offset EQJ geocentrici). */
+/** Campiona un'orbita completa (72 punti) con una sola rotazione condivisa. */
 export function sampleSatelliteOrbit(def: SatDef, date: Date, samples = 72): Vec3[] {
-  const rec = getSatRec(def);
-  if (!(rec.no > 0)) return [];
-  const periodMs = ((2 * Math.PI) / rec.no) * 60000;
+  const cache = getSatCache(def);
+  if (!(cache.periodMin > 0)) return [];
+  const frame = makeSatelliteFrame(date);
+  const periodMs = cache.periodMin * MIN_MS_PER_MIN;
+  const baseMs = date.getTime();
   const out: Vec3[] = [];
   for (let k = 0; k < samples; k++) {
-    const t = new Date(date.getTime() + (periodMs * k) / samples);
-    const s = satelliteStateEqj(def, t);
-    if (s) out.push(s.offsetEqjAU);
+    const tm = propagateTeme(cache, baseMs + (periodMs * k) / samples);
+    if (tm) out.push(rotateEqjAU(frame.rot, tm.x, tm.y, tm.z));
   }
   return out;
 }

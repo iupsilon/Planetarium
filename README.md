@@ -57,8 +57,9 @@ http://127.0.0.1:5173/?focus=saturn&t=2024-06-21T12:00:00Z&rate=86400
 - Sole, pianeti, Luna, Plutone, lune gioviane e satelliti principali:
   `astronomy-engine` (VSOP87/ELP2000).
 - Pianeti nani e lune minori: elementi kepleriani approssimati, segnati `≈`.
-- Satelliti artificiali: TLE reali (snapshot CelesTrak 2026-12-18) con SGP4;
-  accuratezza variabile lontano dall'epoca TLE.
+- Satelliti artificiali: TLE reali (snapshot CelesTrak 2026-12-18) con SGP4
+  entro ±30 giorni dall'epoca; oltre, fallback kepleriano a due corpi dagli
+  elementi medi TLE (marcato nella scheda come `Kepler (TLE oltre 30 g)`).
 - Comete: elementi orbitali JPL SBDB propagati a due corpi; niente perturbazioni
   planetarie, segnate `≈`.
 - Scala compressa per leggibilità con toggle `Scala reale` (100 u/AU).

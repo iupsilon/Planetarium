@@ -9,12 +9,7 @@ import {
   nextPerihelionDate,
 } from './core/comets';
 import { nextLunarEclipse, nextSolarEclipse, type EclipseKind } from './core/eclipses';
-import {
-  bodyHelioEqj,
-  len3,
-  orbitalPeriodDays,
-  sub3,
-} from './core/ephemeris';
+import { len3, orbitalPeriodDays, sub3 } from './core/ephemeris';
 import { SAT_BY_ID, satellitePeriodMin } from './core/satellites';
 import { AU_KM } from './core/scale';
 import { DESCRIPTIONS } from './core/descriptions';
@@ -291,7 +286,7 @@ async function main(): Promise<void> {
   const updateInfo = (date: Date) => {
     const id = controller.focusId;
     const node = system.getNode(id);
-    const earthHelio = bodyHelioEqj('earth', date);
+    const earthHelio = system.getNode('earth').helioEqjAU;
 
     if (node.satDef) {
       const sat = node.satDef;
@@ -317,6 +312,10 @@ async function main(): Promise<void> {
         value: `${fmtInt.format(earthDistAU * AU_KM)} km`,
       });
       if (ok) {
+        rows.push({
+          label: t('infoPropagation'),
+          value: st!.mode === 'sgp4' ? t('propSgp4') : t('propKepler'),
+        });
         rows.push({
           label: t('infoEpoch'),
           value: `${st!.epoch.toISOString().slice(0, 16).replace('T', ' ')} UTC`,

@@ -191,9 +191,19 @@ Implementato e verificato con `tsc --noEmit`, `vitest run` (19 test) e build Vit
 ### Comete e satelliti artificiali
 
 - **Satelliti artificiali**: TLE reali (snapshot CelesTrak 2026-12-18) propagati
-  con SGP4 (`satellite.js`), convertiti da TEME a equatoriali J2000. Orbite
-  geocentriche locali alla Terra (visibili con Terra o satellite focalizzato).
-  Senza rete l'app usa lo snapshot incluso; l'accuratezza cala lontano dall'epoca TLE.
+  con SGP4 (`satellite.js`) entro ±30 giorni dall'epoca, convertiti da TEME a
+  equatoriali J2000. Oltre la finestra si usa un fallback kepleriano O(1) dagli
+  elementi medi TLE (orbite sempre fluide nel time-lapse). Orbite geocentriche
+  locali alla Terra (visibili con Terra o satellite focalizzato). Senza rete
+  l'app usa lo snapshot incluso; l'accuratezza cala lontano dall'epoca TLE.
+- **Prestazioni time-lapse**: un solo frame di rotazione EQD→EQJ condiviso da
+  tutti i satelliti; dettagli geodetici (quota/velocità) calcolati solo per il
+  satellite focalizzato; orbite satellitari ricalcolate una alla volta per frame
+  (round-robin, refresh 0,5 giorni simulati) e condivise come campionamento
+  SGP4/Keplero senza allocazioni di stato completo. Il fallback O(1) elimina il
+  costo del loop di risonanza deep-space di SGP4 (GOES-16: ~32 ms/chiamata a
+  100 anni dall'epoca, ~73.000 iterazioni; 72 campioni = oltre 2 s). Satelliti e
+  comete non calcolati quando non focalizzati e disattivati.
 - **Comete**: elementi orbitali eliocentrici JPL SBDB, propagazione kepleriana a
   due corpi (ellittica e iperbolica), orbite eliocentriche centrate sul Sole.
   Approssimazione senza perturbazioni planetarie. Voci marcate `≈`.

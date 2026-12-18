@@ -13,7 +13,9 @@ import {
 import { nextLunarEclipse, nextSolarEclipse } from '../src/core/eclipses';
 import {
   SAT_BY_ID,
+  makeSatelliteFrame,
   sampleSatelliteOrbit,
+  satellitePositionEqjAU,
   satelliteStateEqj,
 } from '../src/core/satellites';
 import {
@@ -177,6 +179,46 @@ describe('effemeridi', () => {
 
     const im = SAT_BY_ID.get('sat-iss')!;
     expect(im.line1.startsWith('1 ')).toBe(true);
+  });
+
+  it('satelliti: fallback kepleriano O(1) lontano dall\'epoca TLE', () => {
+    const epoch = D('2026-12-18T12:00:00Z');
+    const iss = SAT_BY_ID.get('sat-iss')!;
+    const goes = SAT_BY_ID.get('sat-goes16')!;
+    const near = satelliteStateEqj(iss, new Date(epoch.getTime() + 10 * 86400000));
+    expect(near?.mode).toBe('sgp4');
+
+    const farDate = D('2126-12-18T12:00:00Z');
+    const goesFar = satelliteStateEqj(goes, farDate);
+    expect(goesFar?.mode).toBe('kepler');
+    const goesR = len3(goesFar!.offsetEqjAU) * AU_KM;
+    expect(goesR).toBeGreaterThan(42000);
+    expect(goesR).toBeLessThan(42300);
+    expect(goesFar!.altitudeKm).toBeGreaterThan(30000);
+    expect(goesFar!.speedKmS).toBeGreaterThan(2.5);
+    expect(goesFar!.speedKmS).toBeLessThan(4);
+
+    const issFar = satelliteStateEqj(iss, farDate);
+    expect(issFar?.mode).toBe('kepler');
+    expect(len3(issFar!.offsetEqjAU) * AU_KM).toBeGreaterThan(6600);
+    expect(len3(issFar!.offsetEqjAU) * AU_KM).toBeLessThan(7100);
+    expect(issFar!.speedKmS).toBeGreaterThan(6);
+    expect(issFar!.speedKmS).toBeLessThan(9);
+
+    const frame = makeSatelliteFrame(farDate);
+    const pos = satellitePositionEqjAU(goes, farDate, frame)!;
+    expect(pos.mode).toBe('kepler');
+    expect(pos.offsetEqjAU.x).toBeCloseTo(goesFar!.offsetEqjAU.x, 12);
+    expect(pos.offsetEqjAU.y).toBeCloseTo(goesFar!.offsetEqjAU.y, 12);
+    expect(pos.offsetEqjAU.z).toBeCloseTo(goesFar!.offsetEqjAU.z, 12);
+
+    const orbit = sampleSatelliteOrbit(goes, farDate, 72);
+    expect(orbit.length).toBe(72);
+    for (const p of orbit) {
+      const r = len3(p) * AU_KM;
+      expect(r).toBeGreaterThan(42000);
+      expect(r).toBeLessThan(42300);
+    }
   });
 
   it('comete: perielio, orbite ellittiche/iperboliche e sampling', () => {

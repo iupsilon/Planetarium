@@ -10,9 +10,13 @@ import {
 } from '../core/comets';
 import {
   SATELLITES,
+  makeSatelliteFrame,
   sampleSatelliteOrbit,
+  satellitePositionEqjAU,
   satelliteStateEqj,
   type SatDef,
+  type SatelliteFrame,
+  type SatellitePropagation,
 } from '../core/satellites';
 import {
   earthIlluminationFromMoon,
@@ -61,6 +65,7 @@ export interface SatelliteRuntimeState {
   periodMin: number;
   epoch: Date;
   tleAgeDays: number;
+  mode: SatellitePropagation;
   ok: boolean;
 }
 
@@ -80,6 +85,7 @@ export interface BodyNode {
   satDef?: SatDef;
   cometDef?: CometDef;
   satState?: SatelliteRuntimeState;
+  satOk?: boolean;
   tintQuat: THREE.Quaternion;
   orbitEpochMs?: number;
   orbitMode?: ScaleMode;
@@ -105,6 +111,8 @@ const ORBIT_SAMPLES = 128;
 const MOON_ORBIT_SAMPLES = 72;
 const PLANET_ORBIT_REFRESH_DAYS = 36525; // 100 anni: l'ellisse varia in modo trascurabile
 const MOON_ORBIT_REFRESH_DAYS = 0.5;
+const SAT_ORBIT_SAMPLES = 72;
+const SAT_ORBIT_REFRESH_DAYS = 0.5;
 
 export class SolarSystem {
   readonly scene = new THREE.Scene();
@@ -120,8 +128,8 @@ export class SolarSystem {
   private sunGlow: THREE.Sprite;
   private orbitEpochMs = 0;
   private orbitWallMs = 0;
-  private extraOrbitWallMs = 0;
   private orbitCursor = 0;
+  private satOrbitCursor = 0;
   private orbitPending = false;
   private sphereGeo = new THREE.SphereGeometry(1, 64, 48);
 
@@ -495,7 +503,7 @@ export class SolarSystem {
       if (scale > 0) this.sunGlow.scale.setScalar(scale);
     }
     this.orbitEpochMs = 0;
-    this.extraOrbitWallMs = 0;
+    this.satOrbitCursor = 0;
   }
 
   setMode(mode: ScaleMode): void {
@@ -503,7 +511,7 @@ export class SolarSystem {
     this.mode = mode;
     this.applyScale();
     this.orbitEpochMs = 0;
-    this.extraOrbitWallMs = 0;
+    this.satOrbitCursor = 0;
   }
 
   setFocused(id: string): void {
@@ -550,7 +558,7 @@ export class SolarSystem {
         const show =
           this.showOrbits &&
           this.satellitesOn &&
-          node.satState?.ok !== false &&
+          node.satOk !== false &&
           (this.focusedId === 'earth' || this.focusedId === def.id);
         node.orbitLine.visible = show;
       } else if (def.kind === 'comet') {
@@ -605,43 +613,44 @@ export class SolarSystem {
     }
 
     // 2b) satelliti artificiali (TLE/SGP4) e comete (Kepler)
+    // Un solo frame di rotazione EQD→EQJ condiviso da tutti i satelliti;
+    // quota/velocità complete solo per il satellite focalizzato.
+    let satFrame: SatelliteFrame | null = null;
     for (const node of this.nodes.values()) {
       if (node.satDef) {
-        const st = satelliteStateEqj(node.satDef, date);
-        if (st) {
-          node.helioEqjAU = {
-            x: earthHelio.x + st.offsetEqjAU.x,
-            y: earthHelio.y + st.offsetEqjAU.y,
-            z: earthHelio.z + st.offsetEqjAU.z,
-          };
-          const off = displayMoonOffset(
-            st.offsetEqjAU,
-            6371,
-            earthNode.radius,
-            this.mode,
-          );
-          node.pos.set(earthNode.pos.x + off.x, earthNode.pos.y + off.y, earthNode.pos.z + off.z);
-          node.satState = {
-            altitudeKm: st.altitudeKm,
-            speedKmS: st.speedKmS,
-            periodMin: st.periodMin,
-            epoch: st.epoch,
-            tleAgeDays: st.tleAgeDays,
-            ok: true,
-          };
-          node.group.visible = this.satellitesOn;
-        } else {
-          node.helioEqjAU = { ...earthHelio };
-          node.pos.copy(earthNode.pos);
-          node.satState = {
-            altitudeKm: 0,
-            speedKmS: 0,
-            periodMin: 0,
-            epoch: new Date(0),
-            tleAgeDays: 0,
-            ok: false,
-          };
+        const focused = this.focusedId === node.def.id;
+        if (!this.satellitesOn && !focused) {
           node.group.visible = false;
+          continue;
+        }
+        satFrame ??= makeSatelliteFrame(date);
+        if (focused) {
+          const st = satelliteStateEqj(node.satDef, date, satFrame);
+          if (st) {
+            this.applySatellitePosition(node, earthNode, earthHelio, st.offsetEqjAU);
+            node.satState = {
+              altitudeKm: st.altitudeKm,
+              speedKmS: st.speedKmS,
+              periodMin: st.periodMin,
+              epoch: st.epoch,
+              tleAgeDays: st.tleAgeDays,
+              mode: st.mode,
+              ok: true,
+            };
+            node.satOk = true;
+            node.group.visible = this.satellitesOn;
+          } else {
+            this.clearSatellitePosition(node, earthNode, earthHelio);
+          }
+        } else {
+          const pos = satellitePositionEqjAU(node.satDef, date, satFrame);
+          if (pos) {
+            this.applySatellitePosition(node, earthNode, earthHelio, pos.offsetEqjAU);
+            node.satOk = true;
+            node.group.visible = this.satellitesOn;
+          } else {
+            this.clearSatellitePosition(node, earthNode, earthHelio);
+          }
         }
       } else if (node.cometDef) {
         const p = cometHelioEqjAU(node.cometDef, date);
@@ -734,7 +743,7 @@ export class SolarSystem {
         this.orbitWallMs = 0;
       }
       if (due || this.orbitPending) this.rebuildOrbits(date);
-      this.updateExtraOrbits(date, dtMs);
+      this.updateExtraOrbits(date);
     } else {
       this.orbitPending = false;
     }
@@ -778,57 +787,99 @@ export class SolarSystem {
     }
   }
 
-  /** Orbite di satelliti (SGP4) e comete (Kepler); aggiornate con lo stesso budget visivo. */
-  private updateExtraOrbits(date: Date, dtMs: number): void {
+  private applySatellitePosition(
+    node: BodyNode,
+    earthNode: BodyNode,
+    earthHelio: Vec3,
+    offsetEqjAU: Vec3,
+  ): void {
+    node.helioEqjAU = {
+      x: earthHelio.x + offsetEqjAU.x,
+      y: earthHelio.y + offsetEqjAU.y,
+      z: earthHelio.z + offsetEqjAU.z,
+    };
+    const off = displayMoonOffset(offsetEqjAU, 6371, earthNode.radius, this.mode);
+    node.pos.set(earthNode.pos.x + off.x, earthNode.pos.y + off.y, earthNode.pos.z + off.z);
+  }
+
+  private clearSatellitePosition(node: BodyNode, earthNode: BodyNode, earthHelio: Vec3): void {
+    node.helioEqjAU = { ...earthHelio };
+    node.pos.copy(earthNode.pos);
+    node.satState = {
+      altitudeKm: 0,
+      speedKmS: 0,
+      periodMin: 0,
+      epoch: new Date(0),
+      tleAgeDays: 0,
+      mode: 'kepler',
+      ok: false,
+    };
+    node.satOk = false;
+    node.group.visible = false;
+  }
+
+  private writeOrbitPoints(node: BodyNode, pts: Vec3[]): void {
+    const attr = node.orbitLine!.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const arr = attr.array as Float32Array;
+    const n = Math.min(pts.length, attr.count);
+    for (let k = 0; k < n; k++) {
+      arr[k * 3] = pts[k].x;
+      arr[k * 3 + 1] = pts[k].y;
+      arr[k * 3 + 2] = pts[k].z;
+    }
+    for (let k = n; k < attr.count; k++) {
+      arr[k * 3] = n > 0 ? arr[(n - 1) * 3] : 0;
+      arr[k * 3 + 1] = n > 0 ? arr[(n - 1) * 3 + 1] : 0;
+      arr[k * 3 + 2] = n > 0 ? arr[(n - 1) * 3 + 2] : 0;
+    }
+    attr.needsUpdate = true;
+    node.orbitLine!.geometry.setDrawRange(0, n);
+    if (n > 0) node.orbitLine!.geometry.computeBoundingSphere();
+  }
+
+  /** Orbite di satelliti e comete: comete su richiesta, satelliti uno per frame. */
+  private updateExtraOrbits(date: Date): void {
     const earthNode = this.nodes.get('earth')!;
     const t = date.getTime();
-    this.extraOrbitWallMs += dtMs;
-    let satRebuilt = false;
+    const satNodes: BodyNode[] = [];
     for (const node of this.nodes.values()) {
-      if (!node.satDef && !node.cometDef) continue;
-      if (!node.orbitLine || !node.orbitLine.visible) continue;
-      const modeChanged = node.orbitMode !== this.mode;
-      const timeDue =
-        node.satDef !== undefined &&
-        (node.orbitEpochMs === undefined ||
-          (Math.abs(t - node.orbitEpochMs) > 0.02 * 86400000 && this.extraOrbitWallMs > 250));
-      const due = node.satDef ? modeChanged || timeDue : modeChanged || node.orbitEpochMs === undefined;
-      if (!due) continue;
-
-      let pts: Vec3[];
-      if (node.satDef) {
-        pts = sampleSatelliteOrbit(node.satDef, date, 72).map((off) =>
-          displayMoonOffset(off, 6371, earthNode.radius, this.mode),
-        );
-        satRebuilt = true;
-      } else if (node.cometDef) {
-        pts = sampleCometOrbitEqjAU(node.cometDef, 60, 160).map((p) =>
+      if (node.cometDef) {
+        if (!node.orbitLine || !node.orbitLine.visible) continue;
+        if (node.orbitMode === this.mode && node.orbitEpochMs !== undefined) continue;
+        const pts = sampleCometOrbitEqjAU(node.cometDef, 60, 160).map((p) =>
           displayHelio(p, this.mode),
         );
-      } else {
-        continue;
+        this.writeOrbitPoints(node, pts);
+        node.orbitEpochMs = t;
+        node.orbitMode = this.mode;
+      } else if (node.satDef && node.orbitLine && node.orbitLine.visible) {
+        satNodes.push(node);
       }
-
-      const attr = node.orbitLine.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const arr = attr.array as Float32Array;
-      const n = Math.min(pts.length, attr.count);
-      for (let k = 0; k < n; k++) {
-        arr[k * 3] = pts[k].x;
-        arr[k * 3 + 1] = pts[k].y;
-        arr[k * 3 + 2] = pts[k].z;
-      }
-      for (let k = n; k < attr.count; k++) {
-        arr[k * 3] = n > 0 ? arr[(n - 1) * 3] : 0;
-        arr[k * 3 + 1] = n > 0 ? arr[(n - 1) * 3 + 1] : 0;
-        arr[k * 3 + 2] = n > 0 ? arr[(n - 1) * 3 + 2] : 0;
-      }
-      attr.needsUpdate = true;
-      node.orbitLine.geometry.setDrawRange(0, n);
-      if (n > 0) node.orbitLine.geometry.computeBoundingSphere();
+    }
+    if (satNodes.length === 0) {
+      this.satOrbitCursor = 0;
+      return;
+    }
+    // Un solo satellite ricalcolato per frame: niente picchi quando tutte le
+    // orbite sono visibili durante il time-lapse.
+    const start = this.satOrbitCursor % satNodes.length;
+    for (let count = 0; count < satNodes.length; count++) {
+      const idx = (start + count) % satNodes.length;
+      const node = satNodes[idx];
+      const due =
+        node.orbitMode !== this.mode ||
+        node.orbitEpochMs === undefined ||
+        Math.abs(t - node.orbitEpochMs) > SAT_ORBIT_REFRESH_DAYS * 86400000;
+      if (!due) continue;
+      const pts = sampleSatelliteOrbit(node.satDef!, date, SAT_ORBIT_SAMPLES).map((off) =>
+        displayMoonOffset(off, 6371, earthNode.radius, this.mode),
+      );
+      this.writeOrbitPoints(node, pts);
       node.orbitEpochMs = t;
       node.orbitMode = this.mode;
+      this.satOrbitCursor = (idx + 1) % satNodes.length;
+      break;
     }
-    if (satRebuilt) this.extraOrbitWallMs = 0;
   }
 
   private rebuildOrbits(date: Date): void {
