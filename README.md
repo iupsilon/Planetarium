@@ -26,7 +26,13 @@ npm run preview
 - **Orbita**: trascina con il tasto sinistro.
 - **Zoom**: rotella del mouse.
 - **Focus**: clic su un corpo celeste o voce nella lista a sinistra (pianeti, lune,
-  satelliti artificiali, comete).
+  satelliti artificiali, comete). Le categorie della lista sono comprimibili con
+  conteggio (pianeti aperti all'avvio); il gruppo del corpo focalizzato si apre e
+  scorre in vista automaticamente.
+- **Ricerca corpi**: ` / ` porta il cursore nel campo di ricerca; filtra per nome,
+  id, categoria e gruppo (es. `lune giove`, `satelliti`), apre i gruppi con risultati
+  e indica il conteggio; `Invio` o `↓` entra nel primo risultato, `Esc` pulisce.
+  Nella lista `↑`/`↓`/`Home`/`End` spostano il focus tra le voci visibili.
 - **Pannello**: lista e schede scorrono; opzioni, reset `Vista sistema`, piè di
   pagina e timeline restano sempre visibili anche senza fullscreen.
 - **Pan libero**: tasto destro trascinato, oppure `Ctrl`/`Shift` + tasto sinistro.

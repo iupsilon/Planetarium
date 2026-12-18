@@ -137,9 +137,28 @@ interface PanelBody {
   color?: string;
 }
 
+interface PanelGroup {
+  key: string;
+  title?: string;
+  wrapper: HTMLElement;
+  header?: HTMLButtonElement;
+  countEl?: HTMLSpanElement;
+  itemsEl: HTMLElement;
+  buttons: HTMLButtonElement[];
+  expanded: boolean;
+}
+
 export class Ui {
   private bodyButtons = new Map<string, HTMLButtonElement>();
-  private targetNames = new Map<string, string>();
+  private bodyGroups = new Map<string, PanelGroup>();
+  private groupViews: PanelGroup[] = [];
+  private searchText = new Map<string, string>();
+  private searching = false;
+  private bodyListEl!: HTMLElement;
+  private searchInput!: HTMLInputElement;
+  private searchWrap!: HTMLElement;
+  private emptyEl!: HTMLElement;
+  private focusId = 'sun';
   private labelEls = new Map<string, HTMLDivElement>();
   private hudEl: HTMLElement;
   private panelEl: HTMLElement;
@@ -234,41 +253,68 @@ export class Ui {
     listTitle.textContent = t('panelBodies');
     this.panelEl.appendChild(listTitle);
 
+    const searchWrap = document.createElement('div');
+    searchWrap.className = 'body-search-wrap';
     const search = document.createElement('input');
     search.type = 'search';
     search.className = 'body-search';
     search.placeholder = t('searchBodies');
     search.setAttribute('aria-label', t('searchBodies'));
-    this.panelEl.appendChild(search);
+    const kbd = document.createElement('span');
+    kbd.className = 'search-kbd';
+    kbd.textContent = '/';
+    kbd.setAttribute('aria-hidden', 'true');
+    const clear = document.createElement('button');
+    clear.type = 'button';
+    clear.className = 'search-clear';
+    clear.textContent = '×';
+    clear.setAttribute('aria-label', t('searchClear'));
+    clear.title = t('searchClear');
+    searchWrap.appendChild(search);
+    searchWrap.appendChild(kbd);
+    searchWrap.appendChild(clear);
+    this.panelEl.appendChild(searchWrap);
+    this.searchWrap = searchWrap;
+    this.searchInput = search;
 
     const list = document.createElement('div');
     list.className = 'body-list';
+    this.bodyListEl = list;
 
     const toPanel = (b: BodyDef): PanelBody => ({
       id: b.id,
       name: b.name,
       approximate: b.approximate,
     });
-    const groups: { title?: string; defs: PanelBody[] }[] = [
-      { defs: BODIES.filter((b) => b.kind === 'star').map(toPanel) },
+    const groups: { key: string; title?: string; extra: string; expanded?: boolean; defs: PanelBody[] }[] = [
+      { key: 'star', extra: 'sole stella sun star', expanded: true, defs: BODIES.filter((b) => b.kind === 'star').map(toPanel) },
       {
+        key: 'planets',
         title: t('groupPlanets'),
+        extra: 'pianeti planet',
+        expanded: true,
         defs: BODIES.filter((b) => b.kind === 'planet').map(toPanel),
       },
       {
+        key: 'dwarfs',
         title: t('groupDwarfs'),
+        extra: 'pianeti nani dwarf',
         defs: BODIES.filter((b) => b.kind === 'dwarf').map(toPanel),
       },
     ];
     const parentIds = [...new Set(BODIES.filter((b) => b.kind === 'moon').map((b) => b.parent!))];
     for (const pid of parentIds) {
       groups.push({
+        key: `moons-${pid}`,
         title: `${t('groupMoonsPrefix')} ${getBody(pid).name}`,
+        extra: 'lune luna satellite naturali moons',
         defs: BODIES.filter((b) => b.parent === pid).map(toPanel),
       });
     }
     groups.push({
+      key: 'satellites',
       title: t('groupSatellites'),
+      extra: 'satelliti artificiali satellite tle sgp4',
       defs: SATELLITES.map((s) => ({
         id: s.id,
         name: s.name,
@@ -277,7 +323,9 @@ export class Ui {
       })),
     });
     groups.push({
+      key: 'comets',
       title: t('groupComets'),
+      extra: 'comete comet',
       defs: COMETS.map((c) => ({
         id: c.id,
         name: c.name,
@@ -285,37 +333,121 @@ export class Ui {
         color: c.color,
       })),
     });
-    const filterGroups: { titleEl?: HTMLElement; buttons: HTMLButtonElement[] }[] = [];
+
     for (const g of groups) {
-      let titleEl: HTMLElement | undefined;
+      const wrapper = document.createElement('div');
+      wrapper.className = 'body-group';
+      wrapper.dataset.group = g.key;
+      let header: HTMLButtonElement | undefined;
+      let countEl: HTMLSpanElement | undefined;
       if (g.title) {
-        titleEl = document.createElement('div');
-        titleEl.className = 'group-title';
-        titleEl.textContent = g.title;
-        list.appendChild(titleEl);
+        header = document.createElement('button');
+        header.type = 'button';
+        header.className = 'group-head';
+        header.setAttribute('aria-expanded', g.expanded ? 'true' : 'false');
+        const chev = document.createElement('span');
+        chev.className = 'chev';
+        chev.textContent = '▸';
+        chev.setAttribute('aria-hidden', 'true');
+        const title = document.createElement('span');
+        title.className = 'group-title';
+        title.textContent = g.title;
+        countEl = document.createElement('span');
+        countEl.className = 'group-count';
+        countEl.textContent = String(g.defs.length);
+        header.appendChild(chev);
+        header.appendChild(title);
+        header.appendChild(countEl);
+        wrapper.appendChild(header);
       }
-      const buttons: HTMLButtonElement[] = [];
+      const itemsEl = document.createElement('div');
+      itemsEl.className = 'group-items';
+      wrapper.appendChild(itemsEl);
+
+      const view: PanelGroup = {
+        key: g.key,
+        title: g.title,
+        wrapper,
+        header,
+        countEl,
+        itemsEl,
+        buttons: [],
+        expanded: g.expanded ?? false,
+      };
+      const haystack = normalizeText(`${g.key.replace(/-/g, ' ')} ${g.title ?? ''} ${g.extra}`);
       for (const def of g.defs) {
-        this.targetNames.set(def.id, def.name);
         const btn = this.makeBodyButton(def);
-        buttons.push(btn);
-        list.appendChild(btn);
+        view.buttons.push(btn);
+        this.bodyGroups.set(def.id, view);
+        this.searchText.set(
+          def.id,
+          `${normalizeText(`${def.name} ${def.id}`)} ${haystack}`,
+        );
+        itemsEl.appendChild(btn);
       }
-      filterGroups.push({ titleEl, buttons });
+      if (header) {
+        header.addEventListener('click', () => {
+          if (this.searching) return;
+          this.setGroupExpanded(view, !view.expanded);
+          if (view.expanded) this.ensureButtonVisible(header);
+        });
+        this.setGroupExpanded(view, view.expanded);
+      }
+      this.groupViews.push(view);
+      list.appendChild(wrapper);
     }
+
+    const empty = document.createElement('div');
+    empty.className = 'list-empty';
+    empty.textContent = t('searchEmpty');
+    empty.setAttribute('role', 'status');
+    empty.hidden = true;
+    list.appendChild(empty);
+    this.emptyEl = empty;
+
     search.addEventListener('input', () => {
-      const q = normalizeText(search.value.trim());
-      for (const grp of filterGroups) {
-        let any = false;
-        for (const btn of grp.buttons) {
-          const id = btn.dataset.id!;
-          const name = this.targetNames.get(id) ?? '';
-          const show = !q || normalizeText(`${name} ${id}`).includes(q);
-          btn.style.display = show ? '' : 'none';
-          if (show) any = true;
+      this.applySearch(search.value);
+      list.scrollTop = 0;
+    });
+    search.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === 'ArrowDown') {
+        const first = this.visibleBodyButtons()[0];
+        if (!first) return;
+        ev.preventDefault();
+        first.focus();
+        this.ensureButtonVisible(first);
+        if (ev.key === 'Enter') first.click();
+      } else if (ev.key === 'Escape') {
+        if (search.value) {
+          ev.preventDefault();
+          search.value = '';
+          this.applySearch('');
+          this.ensureActiveVisible();
+        } else {
+          search.blur();
         }
-        if (grp.titleEl) grp.titleEl.style.display = any ? '' : 'none';
       }
+    });
+    clear.addEventListener('click', () => {
+      search.value = '';
+      this.applySearch('');
+      search.focus();
+      this.ensureActiveVisible();
+    });
+    list.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp' && ev.key !== 'Home' && ev.key !== 'End') return;
+      const btns = this.visibleBodyButtons();
+      if (btns.length === 0) return;
+      const idx = btns.indexOf(document.activeElement as HTMLButtonElement);
+      let next = idx;
+      if (ev.key === 'ArrowDown') next = idx < 0 ? 0 : Math.min(btns.length - 1, idx + 1);
+      else if (ev.key === 'ArrowUp') next = idx < 0 ? btns.length - 1 : Math.max(0, idx - 1);
+      else if (ev.key === 'Home') next = 0;
+      else next = btns.length - 1;
+      if (next === idx) return;
+      ev.preventDefault();
+      btns[next].focus();
+      this.ensureButtonVisible(btns[next]);
     });
     this.panelEl.appendChild(list);
 
@@ -375,6 +507,85 @@ export class Ui {
     credits.textContent = t('credits');
     foot.appendChild(credits);
     this.panelEl.appendChild(foot);
+  }
+
+  private setGroupExpanded(group: PanelGroup, expanded: boolean): void {
+    group.expanded = expanded;
+    if (!group.header) return;
+    group.header.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    group.wrapper.classList.toggle('collapsed', !expanded);
+    group.itemsEl.hidden = !expanded;
+  }
+
+  private visibleBodyButtons(): HTMLButtonElement[] {
+    const out: HTMLButtonElement[] = [];
+    for (const btn of this.bodyButtons.values()) {
+      if (btn.getClientRects().length > 0) out.push(btn);
+    }
+    return out;
+  }
+
+  private applySearch(raw: string): void {
+    const tokens = normalizeText(raw.trim()).split(/\s+/).filter(Boolean);
+    this.searching = tokens.length > 0;
+    this.searchWrap.classList.toggle('has-query', tokens.length > 0);
+    this.bodyListEl.classList.toggle('searching', this.searching);
+
+    let total = 0;
+    for (const group of this.groupViews) {
+      if (!this.searching) {
+        for (const btn of group.buttons) btn.hidden = false;
+        group.wrapper.hidden = false;
+        if (group.countEl) group.countEl.textContent = String(group.buttons.length);
+        if (group.header) {
+          this.setGroupExpanded(group, group.expanded);
+        } else {
+          group.itemsEl.hidden = false;
+        }
+        total += group.buttons.length;
+        continue;
+      }
+
+      let shown = 0;
+      for (const btn of group.buttons) {
+        const id = btn.dataset.id!;
+        const hay = this.searchText.get(id) ?? normalizeText(id);
+        const match = tokens.every((tok) => hay.includes(tok));
+        btn.hidden = !match;
+        if (match) shown++;
+      }
+      total += shown;
+      group.wrapper.hidden = shown === 0;
+      group.itemsEl.hidden = shown === 0;
+      if (group.header) {
+        group.header.setAttribute('aria-expanded', shown > 0 ? 'true' : 'false');
+        if (group.countEl) group.countEl.textContent = `${shown}/${group.buttons.length}`;
+      }
+    }
+    this.emptyEl.hidden = !(this.searching && total === 0);
+  }
+
+  private ensureButtonVisible(btn: HTMLElement): void {
+    if (btn.getClientRects().length === 0) return;
+    const listRect = this.bodyListEl.getBoundingClientRect();
+    const btnRect = btn.getBoundingClientRect();
+    const group = btn.closest('.body-group');
+    const head = group?.querySelector('.group-head') as HTMLElement | null;
+    const sticky = head && head !== btn ? head.getBoundingClientRect().height : 0;
+    const top = listRect.top + sticky + 2;
+    const bottom = listRect.bottom - 2;
+    if (btnRect.top < top) this.bodyListEl.scrollTop -= top - btnRect.top;
+    else if (btnRect.bottom > bottom) this.bodyListEl.scrollTop += btnRect.bottom - bottom;
+  }
+
+  private ensureActiveVisible(): void {
+    const active = this.bodyButtons.get(this.focusId);
+    if (active) this.ensureButtonVisible(active);
+  }
+
+  focusSearch(): void {
+    this.searchInput.focus();
+    this.searchInput.select();
   }
 
   private buildTimeline(state: UiState): void {
@@ -483,11 +694,23 @@ export class Ui {
   }
 
   setFocus(id: string): void {
+    this.focusId = id;
     for (const [bid, btn] of this.bodyButtons) {
       btn.classList.toggle('active', bid === id);
     }
+    for (const group of this.groupViews) {
+      group.header?.classList.toggle(
+        'has-active',
+        group.buttons.some((b) => b.dataset.id === id),
+      );
+    }
     const active = this.bodyButtons.get(id);
-    active?.scrollIntoView({ block: 'nearest' });
+    if (!active) return;
+    const group = this.bodyGroups.get(id);
+    if (group?.header && !group.expanded) {
+      this.setGroupExpanded(group, true);
+    }
+    this.ensureButtonVisible(active);
   }
 
   setPaused(paused: boolean): void {

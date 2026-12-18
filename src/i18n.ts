@@ -10,6 +10,8 @@ export const it = {
   panelBodies: 'Corpi celesti',
   panelOptions: 'Opzioni',
   searchBodies: 'Cerca corpo…',
+  searchClear: 'Pulisci ricerca',
+  searchEmpty: 'Nessun corpo trovato',
   groupPlanets: 'Pianeti',
   groupDwarfs: 'Pianeti nani',
   groupMoonsPrefix: 'Satelliti di',

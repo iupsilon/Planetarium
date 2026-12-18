@@ -163,9 +163,11 @@ Implementato e verificato con `tsc --noEmit`, `vitest run` (19 test) e build Vit
   con ombra del pianeta, ombra del genitore sulle lune, stelle procedurali.
 - **Camera**: `scene/camera.ts` con OrbitControls, focus animato, click-to-focus,
   volo libero WASD+mouse+rotella, reset vista.
-- **UI**: `ui/ui.ts` + `style.css` in italiano: HUD, pannello corpi con ricerca
-  testuale per nome/id, opzioni (orbite, etichette, scala reale, nuvole, luci
-  notturne, luce lunare, satelliti artificiali, comete, volo libero), scheda corpo,
+- **UI**: `ui/ui.ts` + `style.css` in italiano: HUD, pannello corpi con gruppi
+  comprimibili e conteggio, ricerca testuale per nome/id/categoria/gruppo con
+  conteggi e stato vuoto, scorciatoia `/`, navigazione `↑`/`↓`/`Home`/`End`,
+  opzioni (orbite, etichette, scala reale, nuvole, luci notturne, luce lunare,
+  satelliti artificiali, comete, volo libero), scheda corpo,
   timeline con data/ora UTC, slider velocità, preset time-lapse e pulsanti
   **Prossima eclissi solare/lunare** (salto al picco, pausa automatica, focus su
   Terra o Luna). Stato condivisibile via URL (`t`, `focus`, `mode`, `rate`,
@@ -186,7 +188,11 @@ Implementato e verificato con `tsc --noEmit`, `vitest run` (19 test) e build Vit
   C/2024 G3, C/2025 A6), con orbite, ricerca, focus e scheda dedicata.
 - **Layout sempre visibile**: pannello flessibile con lista scorrevole, opzioni,
   scheda e piè di pagina/reset sempre visibili; la timeline non copre il pannello
-  e si compatta sotto i 1180px.
+  e si compatta sotto i 1180px. Spazio verticale ridistribuito a favore della lista
+  (pannello 268px, opzioni compatte su una riga per voce, scheda limitata e
+  scorrevole): a 1440×757 la lista passa da ~90px a ~247px di altezza, con i
+  pianeti tutti visibili; categorie collassate di default tranne i pianeti e
+  intestazioni sticky.
 
 ### Comete e satelliti artificiali
 

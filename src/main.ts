@@ -277,6 +277,11 @@ async function main(): Promise<void> {
         scheduleUrl();
         break;
       }
+      case 'Slash':
+        if (ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.altKey) break;
+        ev.preventDefault();
+        ui.focusSearch();
+        break;
       default:
         break;
     }
