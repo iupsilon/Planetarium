@@ -12,6 +12,20 @@ and ephemerides/events computed in Web Workers.
 
 [![Earth, Sun and planets with the Orbital data panel open](docs/screenshots/terra-sole-pianeti.jpg)](docs/index.html)
 
+## Snapshots
+
+All images are real captures of the running app; click to open them, or visit
+the [documentation page](docs/index.html) for the full gallery.
+
+| | |
+| --- | --- |
+| [![Earth day and night](docs/screenshots/terra-giorno-notte.jpg)](docs/screenshots/terra-giorno-notte.jpg) | [![Saturn and its rings](docs/screenshots/saturno-anelli.jpg)](docs/screenshots/saturno-anelli.jpg) |
+| Earth, terminator and night lights | Saturn and its rings |
+| [![Jupiter and the Galilean moons](docs/screenshots/giove-lune.jpg)](docs/screenshots/giove-lune.jpg) | [![Comet 2P/Encke](docs/screenshots/cometa-encke.jpg)](docs/screenshots/cometa-encke.jpg) |
+| Jupiter and the Galilean moons | 2P/Encke at perihelion |
+| [![Solar System overview](docs/screenshots/sistema-solare.jpg)](docs/screenshots/sistema-solare.jpg) | [![Earth, Sun and planets](docs/screenshots/terra-sole-pianeti.jpg)](docs/screenshots/terra-sole-pianeti.jpg) |
+| Solar System overview | Earth, Sun and planets (2560×1080) |
+
 ## Getting started
 
 ```sh
@@ -118,19 +132,6 @@ proper names stay unchanged.
 - Compressed scale for readability with `Real scale` toggle (100 units/AU).
 - Date/time limited to years 0001–4000 UTC.
 
-## Snapshots
-
-All images are real captures of the running app; click to open them, or visit
-the [documentation page](docs/index.html) for the full gallery.
-
-| | |
-| --- | --- |
-| [![Earth day and night](docs/screenshots/terra-giorno-notte.jpg)](docs/screenshots/terra-giorno-notte.jpg) | [![Saturn and its rings](docs/screenshots/saturno-anelli.jpg)](docs/screenshots/saturno-anelli.jpg) |
-| Earth, terminator and night lights | Saturn and its rings |
-| [![Jupiter and the Galilean moons](docs/screenshots/giove-lune.jpg)](docs/screenshots/giove-lune.jpg) | [![Comet 2P/Encke](docs/screenshots/cometa-encke.jpg)](docs/screenshots/cometa-encke.jpg) |
-| Jupiter and the Galilean moons | 2P/Encke at perihelion |
-| [![Solar System overview](docs/screenshots/sistema-solare.jpg)](docs/screenshots/sistema-solare.jpg) | [![Earth, Sun and planets](docs/screenshots/terra-sole-pianeti.jpg)](docs/screenshots/terra-sole-pianeti.jpg) |
-| Solar System overview | Earth, Sun and planets (2560×1080) |
 
 ## Documentation
 

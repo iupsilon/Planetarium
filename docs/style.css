@@ -226,7 +226,7 @@ button:focus-visible {
 /* ---------- Hero ---------- */
 
 .hero {
-  padding: 76px 0 26px;
+  padding: 42px 0 4px;
 }
 
 .hero-copy {
@@ -237,7 +237,7 @@ button:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 18px;
+  margin: 0 0 12px;
   padding: 6px 11px;
   border: 1px solid rgba(109, 227, 255, 0.26);
   border-radius: 999px;
@@ -258,8 +258,8 @@ button:focus-visible {
 }
 
 h1 {
-  margin: 0 0 18px;
-  font-size: clamp(2.3rem, 5.6vw, 4.65rem);
+  margin: 0 0 12px;
+  font-size: clamp(2.15rem, 4.7vw, 3.8rem);
   line-height: 1.02;
   letter-spacing: -0.035em;
   font-weight: 820;
@@ -277,22 +277,22 @@ h1 .grad {
   margin: 0;
   max-width: 740px;
   color: #c3d2e8;
-  font-size: clamp(1.04rem, 1.6vw, 1.23rem);
-  line-height: 1.62;
+  font-size: clamp(1rem, 1.35vw, 1.12rem);
+  line-height: 1.55;
 }
 
 .hero-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  margin-top: 28px;
+  margin-top: 18px;
 }
 
 .hero-badges {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 10px;
-  margin-top: 26px;
+  margin-top: 16px;
   padding: 0;
   list-style: none;
 }
@@ -749,6 +749,14 @@ td code {
 }
 
 /* ---------- Screenshot gallery ---------- */
+
+#snapshot.section {
+  padding-top: 22px;
+}
+
+#snapshot .section-head {
+  margin-bottom: 14px;
+}
 
 .shot-grid {
   display: grid;
