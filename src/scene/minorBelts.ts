@@ -61,7 +61,6 @@ export class MinorBelts {
   private kuiper: BeltCloud;
   private mode: ScaleMode = 'compressed';
   private renderedMode: ScaleMode | null = null;
-  private lastMs = Number.NaN;
   visible = true;
 
   constructor() {
@@ -93,13 +92,8 @@ export class MinorBelts {
    */
   update(date: Date, camera?: THREE.Camera, viewHeight?: number): void {
     if (!this.visible) return;
-    const ms = date.getTime();
-    const sameTime = ms === this.lastMs;
-    const sameMode = this.renderedMode === this.mode;
-    if (sameTime && sameMode) return;
-    this.lastMs = ms;
     const jd = julianDay(date);
-    const force = !sameMode;
+    const force = this.renderedMode !== this.mode;
     const threshold = {
       asteroid: this.screenStepWorld(camera, viewHeight, this.asteroid),
       kuiper: this.screenStepWorld(camera, viewHeight, this.kuiper),
@@ -151,9 +145,29 @@ export class MinorBelts {
     let dist: number;
     if (distSun < cloud.rMin) dist = cloud.rMin - distSun;
     else if (distSun > cloud.rMax) dist = distSun - cloud.rMax;
-    else return 0; // camera dentro la fascia: nessun salto visibile garantito
+    else dist = this.nearestParticleDistance(camera.position, cloud);
     const worldPerPx = (2 * Math.tan((fov * Math.PI) / 360) * dist) / h;
     return worldPerPx * PIXEL_STEP;
+  }
+
+  /** Distanza dal punto della fascia più vicino alla camera (dentro la fascia). */
+  private nearestParticleDistance(
+    cameraPos: THREE.Vector3,
+    cloud: BeltCloud,
+  ): number {
+    const arr = cloud.positions;
+    const gx = this.group.position.x;
+    const gy = this.group.position.y;
+    const gz = this.group.position.z;
+    let min2 = Infinity;
+    for (let i = 0; i < arr.length; i += 3) {
+      const dx = arr[i] + gx - cameraPos.x;
+      const dy = arr[i + 1] + gy - cameraPos.y;
+      const dz = arr[i + 2] + gz - cameraPos.z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < min2) min2 = d2;
+    }
+    return Number.isFinite(min2) ? Math.sqrt(min2) : cloud.rMax;
   }
 
   private writeCloudIfDue(cloud: BeltCloud, jd: number, force: boolean, threshold: number): void {

@@ -6,6 +6,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { SolarSystem } from './solarSystem';
 
 const MAX_VIEW_DISTANCE = 40000;
+const FREE_FLY_MOVE_KEYS = [
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+] as const;
 
 interface Tween {
   t0: number;
@@ -319,9 +323,14 @@ export class CameraController {
     this.tween = null;
   }
 
-  /** True se tween camera in corso o volo libero con tasti premuti. */
+  /** True se tween camera in corso o volo libero con tasti di movimento premuti. */
   isAnimating(): boolean {
-    return this.tween !== null || (this.freeFly && this.keys.size > 0);
+    if (this.tween !== null) return true;
+    if (!this.freeFly) return false;
+    for (const code of FREE_FLY_MOVE_KEYS) {
+      if (this.keys.has(code)) return true;
+    }
+    return false;
   }
 
   /** Avanza camera/tween; restituisce true se serve un altro frame. */
