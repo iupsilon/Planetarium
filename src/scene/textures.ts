@@ -59,6 +59,45 @@ export class TextureSet {
   set(file: string, tex: THREE.Texture): void {
     this.map.set(file, tex);
   }
+
+  /** Sostituisce l'immagine della texture gia' referenziata dai materiali. */
+  setImage(file: string, src: THREE.Texture): void {
+    const target = this.map.get(file);
+    if (!target) {
+      this.map.set(file, src);
+      return;
+    }
+    target.image = src.image;
+    target.colorSpace = src.colorSpace;
+    target.anisotropy = src.anisotropy;
+    target.wrapS = src.wrapS;
+    target.wrapT = src.wrapT;
+    target.needsUpdate = true;
+  }
+}
+
+/** Texture segnaposto 2x2: primi frame immediati, poi sostituite una alla volta. */
+function placeholderTexture(req: TextureRequest): THREE.Texture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 2;
+  canvas.height = 2;
+  const ctx = canvas.getContext('2d')!;
+  ctx.globalAlpha = req.fallbackAlpha ?? 1;
+  ctx.fillStyle = req.fallbackColor ?? '#8a8a8a';
+  ctx.fillRect(0, 0, 2, 2);
+  const tex = new THREE.Texture(canvas);
+  tex.colorSpace = req.linear ? THREE.NoColorSpace : THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Crea texture segnaposto per tutte le richieste, senza attendere la rete. */
+export function createPlaceholderTextureSet(requests: TextureRequest[]): TextureSet {
+  const set = new TextureSet();
+  for (const req of requests) set.set(req.file, placeholderTexture(req));
+  return set;
 }
 
 /** Decodifica l'immagine fuori dal thread principale e la prepara per il flipY di Three. */
@@ -81,11 +120,16 @@ export async function loadTextures(
   baseUrl: string,
   requests: TextureRequest[],
   onProgress?: (done: number, total: number) => void,
+  onReady?: (file: string, tex: THREE.Texture) => void,
 ): Promise<TextureSet> {
   const set = new TextureSet();
   const loader = new THREE.TextureLoader();
   const maxAniso = 8;
   const base = `${baseUrl.replace(/\/$/, '')}/textures/`;
+  const publish = (file: string, tex: THREE.Texture) => {
+    if (onReady) onReady(file, tex);
+    else set.set(file, tex);
+  };
   let done = 0;
   await Promise.all(
     requests.map(async (req) => {
@@ -103,7 +147,7 @@ export async function loadTextures(
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.ClampToEdgeWrapping;
         tex.needsUpdate = true;
-        set.set(req.file, tex);
+        publish(req.file, tex);
       } catch {
         const fb = proceduralTexture(
           req.fallbackColor ?? '#8a8a8a',
@@ -116,7 +160,7 @@ export async function loadTextures(
         fb.wrapS = THREE.RepeatWrapping;
         fb.wrapT = THREE.ClampToEdgeWrapping;
         fb.needsUpdate = true;
-        set.set(req.file, fb);
+        publish(req.file, fb);
       } finally {
         done++;
         onProgress?.(done, requests.length);

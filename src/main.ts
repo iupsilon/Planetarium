@@ -18,11 +18,29 @@ import { DESCRIPTIONS } from './core/descriptions';
 import { t } from './i18n';
 import { SolarSystem } from './scene/solarSystem';
 import { CameraController } from './scene/camera';
-import { loadTextures, type TextureRequest } from './scene/textures';
+import { createPlaceholderTextureSet, loadTextures, type TextureRequest } from './scene/textures';
 import { Ui, type InfoRow, type LabelItem, type ToggleKey, type UiState } from './ui/ui';
 
 const isKnownTarget = (id: string): boolean =>
   BODY_BY_ID.has(id) || SAT_BY_ID.has(id) || COMET_BY_ID.has(id);
+
+/** Colori dei segnaposto texture mostrati nel primo frame prima delle immagini reali. */
+const PREVIEW_TEXTURE_COLORS: Record<string, string> = {
+  '2k_sun.jpg': '#ffd37a',
+  '2k_mercury.jpg': '#9a9490',
+  '2k_venus_atmosphere.jpg': '#d9b77a',
+  '2k_earth_daymap.jpg': '#3b75b5',
+  '2k_moon.jpg': '#9b9893',
+  '2k_mars.jpg': '#b55232',
+  '2k_jupiter.jpg': '#d2ad84',
+  '2k_saturn.jpg': '#dcc48f',
+  '2k_uranus.jpg': '#9bd8df',
+  '2k_neptune.jpg': '#4e72d8',
+  '2k_ceres_fictional.jpg': '#8d8a82',
+  '2k_eris_fictional.jpg': '#b7b3c9',
+  '2k_makemake_fictional.jpg': '#c7a29a',
+  '2k_haumea_fictional.jpg': '#b8c7c7',
+};
 
 const fmtNum = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 });
 const fmtInt = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 0 });
@@ -81,7 +99,7 @@ async function main(): Promise<void> {
   window.addEventListener('pagehide', () => ephemeris.dispose(), { once: true });
   const primeEphemeris = ephemeris.prime(clock.now());
 
-  // --- texture (tutte caricate prima di costruire la scena) ---
+  // --- texture: segnaposto subito, poi upload progressivo (1 per frame) ---
   const files = new Map<string, TextureRequest>();
   const addTex = (
     file: string,
@@ -92,7 +110,7 @@ async function main(): Promise<void> {
       files.set(file, {
         file,
         linear,
-        fallbackColor: fallback.color ?? '#8b8b8b',
+        fallbackColor: fallback.color ?? PREVIEW_TEXTURE_COLORS[file] ?? '#8b8b8b',
         fallbackAlpha: fallback.alpha,
         fallbackNoise: fallback.noise,
       });
@@ -104,9 +122,46 @@ async function main(): Promise<void> {
   addTex('2k_earth_specular_map.jpg', true, { color: '#000000', noise: false });
   addTex('2k_saturn_ring_alpha.png', false, { color: '#000000', alpha: 0, noise: false });
 
-  const textures = await loadTextures(import.meta.env.BASE_URL, [...files.values()], (done, total) => {
-    loadingEl.textContent = `Caricamento texture ${done}/${total}…`;
-  });
+  const requests = [...files.values()];
+  const textures = createPlaceholderTextureSet(requests);
+  const textureRank = new Map<string, number>();
+  const prioritize = (file: string | undefined) => {
+    if (file && !textureRank.has(file)) textureRank.set(file, textureRank.size);
+  };
+  if (focus === 'earth') {
+    prioritize('2k_earth_daymap.jpg');
+    prioritize('2k_earth_nightmap.jpg');
+    prioritize('2k_earth_clouds.jpg');
+    prioritize('2k_earth_specular_map.jpg');
+  } else {
+    const focusBody = BODY_BY_ID.get(focus);
+    prioritize(focusBody?.texture);
+    prioritize(focusBody?.ring?.texture);
+  }
+  prioritize('2k_sun.jpg');
+  prioritize('2k_moon.jpg');
+  for (const b of BODIES) {
+    prioritize(b.texture);
+    prioritize(b.ring?.texture);
+  }
+  for (const f of files.keys()) prioritize(f);
+
+  const pendingTextures: { file: string; tex: THREE.Texture }[] = [];
+  const rankOf = (file: string) => textureRank.get(file) ?? Number.MAX_SAFE_INTEGER;
+  loadTextures(
+    import.meta.env.BASE_URL,
+    requests,
+    (done, total) => {
+      loadingEl.textContent = `Caricamento texture ${done}/${total}…`;
+    },
+    (file, tex) => {
+      const rank = rankOf(file);
+      let idx = pendingTextures.length;
+      while (idx > 0 && rankOf(pendingTextures[idx - 1].file) > rank) idx--;
+      pendingTextures.splice(idx, 0, { file, tex });
+      requestRender();
+    },
+  ).catch((err) => console.error('Caricamento texture fallito', err));
   await primeEphemeris;
 
   // --- renderer e camera ---
@@ -541,6 +596,10 @@ async function main(): Promise<void> {
       ui.updateLabels(itemsForLabels(), camera, window.innerWidth, window.innerHeight);
     }
 
+    if (!firstFrame && pendingTextures.length > 0) {
+      const item = pendingTextures.shift()!;
+      textures.setImage(item.file, item.tex);
+    }
     renderer.render(system.scene, camera);
 
     if (firstFrame) {
@@ -552,7 +611,7 @@ async function main(): Promise<void> {
     inFrame = false;
     const active =
       !clock.isPaused() || cameraActive || controller.isAnimating() || system.hasPendingWork();
-    if (active || renderRequested) {
+    if (active || renderRequested || pendingTextures.length > 0) {
       rafId = requestAnimationFrame(frame);
     } else {
       idle = true;
