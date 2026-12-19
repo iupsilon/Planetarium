@@ -47,6 +47,40 @@ async function main(): Promise<void> {
   const rateParam = Number(params.get('rate'));
   const startRate = Number.isFinite(rateParam) && rateParam >= 1 ? Math.min(rateParam, SimClock.MAX_RATE) : 1;
 
+  // --- loop on-demand: rAF solo quando c'è qualcosa da aggiornare ---
+  let started = false;
+  let renderRequested = true;
+  let forceUi = true;
+  let inFrame = false;
+  let idle = true;
+  let rafId = 0;
+  let last = performance.now();
+
+  /** Chiede un frame; con showUi forza l'aggiornamento immediato di HUD e scheda. */
+  function requestRender(showUi = false): void {
+    if (showUi) forceUi = true;
+    renderRequested = true;
+    if (!started || inFrame || rafId !== 0) return;
+    if (idle) {
+      idle = false;
+      last = performance.now();
+    }
+    rafId = requestAnimationFrame(frame);
+  }
+
+  // Orologio e worker effemeridi partono subito, in parallelo alle texture:
+  // il primo frame arriva già calcolato dal worker senza bloccare il main thread.
+  const clock = new SimClock(new Date());
+  if (params.get('t')) {
+    const d = new Date(params.get('t')!);
+    if (!Number.isNaN(d.getTime())) clock.seek(d);
+  }
+  clock.setRate(startRate);
+  if (params.get('paused') === '1') clock.pause();
+  const ephemeris = new EphemerisClient(() => requestRender(clock.isPaused()));
+  window.addEventListener('pagehide', () => ephemeris.dispose(), { once: true });
+  const primeEphemeris = ephemeris.prime(clock.now());
+
   // --- texture (tutte caricate prima di costruire la scena) ---
   const files = new Map<string, TextureRequest>();
   const addTex = (
@@ -73,6 +107,7 @@ async function main(): Promise<void> {
   const textures = await loadTextures(import.meta.env.BASE_URL, [...files.values()], (done, total) => {
     loadingEl.textContent = `Caricamento texture ${done}/${total}…`;
   });
+  await primeEphemeris;
 
   // --- renderer e camera ---
   const renderer = new THREE.WebGLRenderer({
@@ -91,19 +126,12 @@ async function main(): Promise<void> {
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    requestRender(true);
   };
   resize();
   window.addEventListener('resize', resize);
 
-  // --- orologio e sistema ---
-  const clock = new SimClock(new Date());
-  if (params.get('t')) {
-    const d = new Date(params.get('t')!);
-    if (!Number.isNaN(d.getTime())) clock.seek(d);
-  }
-  clock.setRate(startRate);
-  if (params.get('paused') === '1') clock.pause();
-
+  // --- sistema ---
   const system = new SolarSystem(textures, {
     mode,
     orbits,
@@ -140,7 +168,9 @@ async function main(): Promise<void> {
     onFreeFlyChange: (on) => {
       ui.setFreeFly(on);
       scheduleUrl();
+      requestRender(true);
     },
+    onActivity: () => requestRender(),
   });
 
   function scheduleUrl(): void {
@@ -170,32 +200,38 @@ async function main(): Promise<void> {
       controller.focus(id);
       ui.setFocus(id);
       scheduleUrl();
+      requestRender(true);
     },
     onSeek(date: Date) {
       clock.seek(date);
       if (clock.isPaused()) clock.play();
       ui.setPaused(false);
       scheduleUrl();
+      requestRender(true);
     },
     onScrub(date: Date) {
       clock.seek(date);
       if (!clock.isPaused()) clock.pause();
       ui.setPaused(true);
       scheduleUrl();
+      requestRender(true);
     },
     onPlayPause() {
       clock.toggle();
       ui.setPaused(clock.isPaused());
       scheduleUrl();
+      requestRender(true);
     },
     onNow() {
       clock.seek(new Date());
       scheduleUrl();
+      requestRender(true);
     },
     onRate(rate: number) {
       clock.setRate(rate);
       ui.setRate(clock.getRate());
       scheduleUrl();
+      requestRender(true);
     },
     onToggle(key: ToggleKey, on: boolean) {
       switch (key) {
@@ -232,15 +268,18 @@ async function main(): Promise<void> {
           break;
       }
       scheduleUrl();
+      requestRender(true);
     },
     onResetView() {
       controller.resetView();
       ui.setFocus('sun');
       scheduleUrl();
+      requestRender(true);
     },
     onFreeFly(on: boolean) {
       controller.setFreeFly(on);
       scheduleUrl();
+      requestRender(true);
     },
     onEclipse(kind: EclipseKind) {
       const info = kind === 'solar' ? nextSolarEclipse(clock.now()) : nextLunarEclipse(clock.now());
@@ -251,6 +290,7 @@ async function main(): Promise<void> {
       controller.focus(target);
       ui.setFocus(target);
       scheduleUrl();
+      requestRender(true);
     },
     onTimelineEvent(event: TimelineEvent) {
       clock.seek(event.date);
@@ -264,6 +304,7 @@ async function main(): Promise<void> {
       controller.focus(target);
       ui.setFocus(target);
       scheduleUrl();
+      requestRender(true);
     },
   };
 
@@ -314,6 +355,7 @@ async function main(): Promise<void> {
         controller.setFreeFly(on);
         ui.setFreeFly(on);
         scheduleUrl();
+        requestRender(true);
         break;
       }
       case 'Slash':
@@ -449,26 +491,34 @@ async function main(): Promise<void> {
     return out;
   };
 
-  // --- loop ---
-  const ephemeris = new EphemerisClient();
-  window.addEventListener('pagehide', () => ephemeris.dispose(), { once: true });
-  let last = performance.now();
+  // --- loop on-demand ---
   let lastHud = 0;
   let lastInfo = 0;
   let firstFrame = true;
 
-  const frame = (now: number) => {
-    const dt = Math.min(now - last, 100);
+  function frame(now: number): void {
+    rafId = 0;
+    inFrame = true;
+    renderRequested = false;
+    const dt = Math.max(0, Math.min(now - last, 100));
     last = now;
 
     clock.tick(dt);
     const date = clock.now();
     const frameData = ephemeris.sample(date);
-    system.update(date, dt, frameData);
-    controller.update(dt);
-    system.applyViewOrigin(controller.getOrigin());
+    system.update(date, dt, frameData, camera, window.innerHeight);
+    const cameraActive = controller.update(dt);
+    system.applyViewOrigin(controller.getOrigin(), camera, window.innerHeight, canvas.height);
 
-    if (now - lastHud > 100) {
+    // Se il loop sta per fermarsi aggiorna comunque l'HUD con la camera finale
+    // (evita distanza cam stale dopo un drag breve in pausa).
+    const willContinue =
+      !clock.isPaused() ||
+      cameraActive ||
+      controller.isAnimating() ||
+      system.hasPendingWork() ||
+      renderRequested;
+    if (forceUi || !willContinue || now - lastHud >= 100) {
       lastHud = now;
       ui.setDate(date);
       const node = system.getNode(controller.focusId);
@@ -476,15 +526,16 @@ async function main(): Promise<void> {
         date,
         rate: clock.getRate(),
         paused: clock.isPaused(),
-        focusName: system.getNode(controller.focusId).def.name,
+        focusName: node.def.name,
         realScale: system.mode === 'real',
         camDist: camera.position.distanceTo(node.renderPos),
       });
     }
-    if (now - lastInfo > 400) {
+    if (forceUi || now - lastInfo >= 400) {
       lastInfo = now;
       updateInfo(date);
     }
+    forceUi = false;
 
     if (showLabels) {
       ui.updateLabels(itemsForLabels(), camera, window.innerWidth, window.innerHeight);
@@ -497,12 +548,20 @@ async function main(): Promise<void> {
       loadingEl.classList.add('hidden');
       window.setTimeout(() => loadingEl.remove(), 600);
     }
-    requestAnimationFrame(frame);
-  };
 
-  requestAnimationFrame(frame);
+    inFrame = false;
+    const active =
+      !clock.isPaused() || cameraActive || controller.isAnimating() || system.hasPendingWork();
+    if (active || renderRequested) {
+      rafId = requestAnimationFrame(frame);
+    } else {
+      idle = true;
+    }
+  }
+
+  started = true;
+  requestRender(true);
 }
-
 
 main().catch((err) => {
   console.error(err);

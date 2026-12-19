@@ -1,9 +1,14 @@
-// Client del worker effemeridi: al massimo una richiesta in volo, il main
-// thread usa l'ultimo frame disponibile e ripete subito l'ultima data se nel
-// frattempo l'orologio è avanzato. Fallback sincrono se il worker non parte.
+// Client del worker effemeridi: al massimo una richiesta in volo e nuovo frame
+// richiesto solo quando il tempo simulato si è spostato oltre la soglia
+// (100 ms simulati), così a 1× il worker lavora ~10 volte/s invece che a ogni
+// frame. Il main thread usa l'ultimo frame disponibile e il callback onUpdate
+// segnala al loop quando può ridisegnare. Fallback sincrono se il worker non parte.
 
 import { buildEphemerisFrame, type EphemerisFrame } from './frame';
 import type { WorkerRequest, WorkerResponse } from '../workers/ephemeris.worker';
+
+/** Soglia (ms simulati) oltre la quale si richiede un nuovo frame effemeridi. */
+export const EPHEMERIS_REFRESH_MS = 100;
 
 export class EphemerisClient {
   private worker: Worker | null = null;
@@ -12,8 +17,10 @@ export class EphemerisClient {
   private pending = false;
   private desiredMs = 0;
   private workerFailed = false;
+  private primeResolve: (() => void) | null = null;
+  private primeTimer: number | undefined;
 
-  constructor() {
+  constructor(private onUpdate?: () => void) {
     if (typeof Worker === 'undefined') return;
     try {
       this.worker = new Worker(new URL('../workers/ephemeris.worker.ts', import.meta.url), {
@@ -23,9 +30,14 @@ export class EphemerisClient {
         this.pending = false;
         if (ev.data.frame) {
           this.latest = ev.data.frame;
-          if (Math.abs(this.desiredMs - this.latest.timeMs) > 0.5) {
+          if (Math.abs(this.desiredMs - this.latest.timeMs) > EPHEMERIS_REFRESH_MS) {
+            // L'orologio è avanzato (o è stato spostato in pausa) mentre il
+            // worker calcolava: chiedi subito il frame per la data corrente.
             this.request(this.desiredMs);
+            return;
           }
+          this.finishPrime();
+          this.onUpdate?.();
         } else {
           this.disableWorker(`risposta vuota: ${ev.data.error ?? 'errore sconosciuto'}`);
         }
@@ -42,25 +54,70 @@ export class EphemerisClient {
     return this.worker !== null && !this.workerFailed;
   }
 
+  /**
+   * Precalcola il primo frame nel worker mentre il main thread carica le
+   * texture: il primo render evita il calcolo sincrono. Risolve anche se il
+   * worker non risponde entro 1,5 s (il fallback sincrono resta disponibile).
+   */
+  prime(date: Date): Promise<void> {
+    const t = date.getTime();
+    this.desiredMs = t;
+    if (!this.worker || this.workerFailed) return Promise.resolve();
+    if (this.latest && Math.abs(t - this.latest.timeMs) <= EPHEMERIS_REFRESH_MS) {
+      return Promise.resolve();
+    }
+    if (!this.pending) this.request(t);
+    return new Promise((resolve) => {
+      this.primeResolve = resolve;
+      if (typeof window !== 'undefined') {
+        this.primeTimer = window.setTimeout(() => this.finishPrime(), 1500);
+      } else {
+        this.finishPrime();
+      }
+    });
+  }
+
+  private finishPrime(): void {
+    if (this.primeTimer !== undefined) {
+      window.clearTimeout(this.primeTimer);
+      this.primeTimer = undefined;
+    }
+    const resolve = this.primeResolve;
+    this.primeResolve = null;
+    resolve?.();
+  }
+
   /** Frame più recente per la data richiesta (o calcolo sincrono di riserva). */
   sample(date: Date): EphemerisFrame {
     const t = date.getTime();
     this.desiredMs = t;
     if (this.worker && !this.workerFailed) {
-      const due = !this.latest || Math.abs(t - this.latest.timeMs) > 0.5;
-      if (due && !this.pending) this.request(t);
-      if (this.latest) return this.latest;
+      if (this.latest) {
+        if (Math.abs(t - this.latest.timeMs) > EPHEMERIS_REFRESH_MS && !this.pending) {
+          this.request(t);
+        }
+        return this.latest;
+      }
+      if (!this.pending) this.request(t);
+      // Primo frame immediato mentre il worker si avvia: fallback sincrono
+      // aggiornato con la stessa soglia, poi si passa al frame del worker.
+      if (!this.syncCache || Math.abs(t - this.syncCache.timeMs) > EPHEMERIS_REFRESH_MS) {
+        this.syncCache = buildEphemerisFrame(date);
+      }
+      return this.syncCache;
     }
-    // Fallback sincrono: riusa il frame se la data non è cambiata (es. in pausa).
-    if (!this.syncCache || Math.abs(t - this.syncCache.timeMs) > 0.5) {
+    // Fallback sincrono: riusa il frame finché la data non si sposta oltre soglia.
+    if (!this.syncCache || Math.abs(t - this.syncCache.timeMs) > EPHEMERIS_REFRESH_MS) {
       this.syncCache = buildEphemerisFrame(date);
     }
     return this.syncCache;
   }
 
   dispose(): void {
+    this.finishPrime();
     this.worker?.terminate();
     this.worker = null;
+    this.onUpdate = undefined;
   }
 
   private request(dateMs: number): void {
@@ -79,5 +136,7 @@ export class EphemerisClient {
     this.worker?.terminate();
     this.worker = null;
     this.latest = null;
+    this.finishPrime();
+    this.onUpdate?.();
   }
 }

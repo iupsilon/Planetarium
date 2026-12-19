@@ -184,6 +184,13 @@ interface PanelGroup {
   expanded: boolean;
 }
 
+interface LabelView {
+  el: HTMLDivElement;
+  x: string;
+  y: string;
+  visible: boolean;
+}
+
 export class Ui {
   private bodyButtons = new Map<string, HTMLButtonElement>();
   private bodyGroups = new Map<string, PanelGroup>();
@@ -195,8 +202,15 @@ export class Ui {
   private searchWrap!: HTMLElement;
   private emptyEl!: HTMLElement;
   private focusId = 'sun';
-  private labelEls = new Map<string, HTMLDivElement>();
+  private labelEls = new Map<string, LabelView>();
+  private labelSeen = new Set<string>();
   private hudEl: HTMLElement;
+  private hudFocusEl: HTMLElement | null = null;
+  private hudDateEl: HTMLElement | null = null;
+  private hudRateEl: HTMLElement | null = null;
+  private hudScaleEl: HTMLElement | null = null;
+  private hudCamEl: HTMLElement | null = null;
+  private lastInfoHtml = '';
   private panelEl: HTMLElement;
   private timelineEl: HTMLElement;
   private labelsEl: HTMLElement;
@@ -277,6 +291,15 @@ export class Ui {
         <span id="hud-cam"></span>
       </div>
     `;
+    this.hudFocusEl = this.hudEl.querySelector('#hud-focus');
+    this.hudDateEl = this.hudEl.querySelector('#hud-date');
+    this.hudRateEl = this.hudEl.querySelector('#hud-rate');
+    this.hudScaleEl = this.hudEl.querySelector('#hud-scale');
+    this.hudCamEl = this.hudEl.querySelector('#hud-cam');
+  }
+
+  private setText(el: HTMLElement | null, value: string): void {
+    if (el && el.textContent !== value) el.textContent = value;
   }
 
   private makeBodyButton(def: PanelBody): HTMLButtonElement {
@@ -891,10 +914,14 @@ export class Ui {
     const span = this.scrubEndMs - this.scrubStartMs;
     const frac = span > 0 ? Math.max(0, Math.min(1, (ms - this.scrubStartMs) / span)) : 0;
     this.scrubCurrentMs = ms;
-    this.scrubFill.style.width = `${(frac * 100).toFixed(2)}%`;
+    const width = `${(frac * 100).toFixed(2)}%`;
+    if (this.scrubFill.style.width !== width) this.scrubFill.style.width = width;
     const val = String(Math.round(frac * 1000));
     if (this.scrubInput.value !== val) this.scrubInput.value = val;
-    this.scrubInput.setAttribute('aria-valuetext', `${EVENT_DATE_FMT.format(new Date(ms))} UTC`);
+    const aria = `${EVENT_DATE_FMT.format(new Date(ms))} UTC`;
+    if (this.scrubInput.getAttribute('aria-valuetext') !== aria) {
+      this.scrubInput.setAttribute('aria-valuetext', aria);
+    }
     this.updateStepButtons();
   }
 
@@ -907,8 +934,8 @@ export class Ui {
       if (ev.timeMs < t - 1000) hasPrev = true;
       else if (ev.timeMs > t + 1000) hasNext = true;
     }
-    this.scrubPrevBtn.disabled = !hasPrev;
-    this.scrubNextBtn.disabled = !hasNext;
+    if (this.scrubPrevBtn.disabled !== !hasPrev) this.scrubPrevBtn.disabled = !hasPrev;
+    if (this.scrubNextBtn.disabled !== !hasNext) this.scrubNextBtn.disabled = !hasNext;
   }
 
   private initEventsWorker(): void {
@@ -1075,13 +1102,13 @@ export class Ui {
   }
 
   setPaused(paused: boolean): void {
-    this.playBtn.textContent = paused ? `▶ ${t('tlPlay')}` : `⏸ ${t('tlPause')}`;
+    this.setText(this.playBtn, paused ? `▶ ${t('tlPlay')}` : `⏸ ${t('tlPause')}`);
     this.playBtn.classList.toggle('paused', paused);
   }
 
   setRate(rate: number): void {
     if (document.activeElement !== this.slider) this.slider.value = String(rateToSlider(rate));
-    this.rateLabel.textContent = formatRate(rate);
+    this.setText(this.rateLabel, formatRate(rate));
     for (const [r, b] of this.rateBtns) {
       b.classList.toggle('active', Math.abs(r - rate) / Math.max(r, 1) < 0.005);
     }
@@ -1129,19 +1156,18 @@ export class Ui {
   }
 
   updateHud(d: HudData): void {
-    const focusEl = document.getElementById('hud-focus');
-    const dateEl = document.getElementById('hud-date');
-    const rateEl = document.getElementById('hud-rate');
-    const scaleEl = document.getElementById('hud-scale');
-    const camEl = document.getElementById('hud-cam');
-    if (focusEl) focusEl.textContent = d.focusName;
-    if (dateEl) dateEl.textContent = `${DATE_FMT.format(d.date)} UTC`;
-    if (rateEl) rateEl.textContent = d.paused ? `⏸ ${t('hudPaused')} · ${formatRate(d.rate)}` : `▶ ${formatRate(d.rate)}`;
-    if (scaleEl) scaleEl.textContent = d.realScale ? t('scaleReal') : t('scaleCompressed');
-    if (camEl) {
-      const dist = d.camDist > 0 && d.camDist < 0.01 ? IT_SMALL.format(d.camDist) : IT_NUM.format(d.camDist);
-      camEl.textContent = `${t('hudDistance')}: ${dist} u`;
-    }
+    this.setText(this.hudFocusEl, d.focusName);
+    this.setText(this.hudDateEl, `${DATE_FMT.format(d.date)} UTC`);
+    this.setText(
+      this.hudRateEl,
+      d.paused ? `⏸ ${t('hudPaused')} · ${formatRate(d.rate)}` : `▶ ${formatRate(d.rate)}`,
+    );
+    this.setText(
+      this.hudScaleEl,
+      d.realScale ? t('scaleReal') : t('scaleCompressed'),
+    );
+    const dist = d.camDist > 0 && d.camDist < 0.01 ? IT_SMALL.format(d.camDist) : IT_NUM.format(d.camDist);
+    this.setText(this.hudCamEl, `${t('hudDistance')}: ${dist} u`);
   }
 
   updateInfo(d: InfoData): void {
@@ -1177,7 +1203,7 @@ export class Ui {
         rows.push(`<div class="info-row"><span>${t('infoRotation')}</span><b>${IT_NUM.format(d.rotationHours)} h</b></div>`);
       }
     }
-    this.infoEl.innerHTML = `
+    const html = `
       <div class="info-head">
         <span class="info-name">${d.name}</span>
         ${d.approximate ? `<span class="badge" title="${t('approxOrbit')}">≈ ${t('approxOrbit')}</span>` : ''}
@@ -1185,41 +1211,65 @@ export class Ui {
       <div class="info-desc">${d.description}</div>
       ${rows.join('')}
     `;
+    if (this.lastInfoHtml === html) return;
+    this.lastInfoHtml = html;
+    this.infoEl.innerHTML = html;
   }
 
   updateLabels(items: LabelItem[], camera: THREE.Camera, width: number, height: number): void {
-    const seen = new Set<string>();
+    const seen = this.labelSeen;
+    seen.clear();
     const v = new THREE.Vector3();
     for (const it of items) {
       seen.add(it.id);
-      let el = this.labelEls.get(it.id);
-      if (!el) {
-        el = document.createElement('div');
+      let view = this.labelEls.get(it.id);
+      if (!view) {
+        const el = document.createElement('div');
         el.className = 'label';
         el.dataset.id = it.id;
         el.textContent = it.name;
+        el.style.display = 'none';
         el.addEventListener('click', () => this.cb.onFocus(it.id));
         this.labelsEl.appendChild(el);
-        this.labelEls.set(it.id, el);
+        view = { el, x: '', y: '', visible: false };
+        this.labelEls.set(it.id, view);
       }
       v.copy(it.pos).project(camera);
       const visible = v.z < 1 && v.z > -1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05;
       if (!visible) {
-        el.style.display = 'none';
+        if (view.visible) {
+          view.visible = false;
+          view.el.style.display = 'none';
+        }
         continue;
       }
-      const x = (v.x * 0.5 + 0.5) * width;
-      const y = (-v.y * 0.5 + 0.5) * height;
-      el.style.display = 'block';
-      el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`;
+      const x = ((v.x * 0.5 + 0.5) * width).toFixed(1);
+      const y = ((-v.y * 0.5 + 0.5) * height).toFixed(1);
+      if (!view.visible) {
+        view.visible = true;
+        view.el.style.display = 'block';
+      }
+      if (view.x !== x || view.y !== y) {
+        view.x = x;
+        view.y = y;
+        view.el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
+      }
     }
-    for (const [id, el] of this.labelEls) {
-      if (!seen.has(id)) el.style.display = 'none';
+    for (const [id, view] of this.labelEls) {
+      if (!seen.has(id) && view.visible) {
+        view.visible = false;
+        view.el.style.display = 'none';
+      }
     }
   }
 
   /** Nasconde tutte le etichette (toggle spento). */
   hideLabels(): void {
-    for (const el of this.labelEls.values()) el.style.display = 'none';
+    for (const view of this.labelEls.values()) {
+      if (view.visible) {
+        view.visible = false;
+        view.el.style.display = 'none';
+      }
+    }
   }
 }

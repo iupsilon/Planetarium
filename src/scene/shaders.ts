@@ -308,3 +308,41 @@ void main() {
   #include <colorspace_fragment>
 }
 `;
+
+// Glow di satelliti e comete in un unico draw call (punti additivi con
+// dimensione prospettica e attenuazione sub-pixel).
+export const GLOW_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+attribute vec3 glowColor;
+attribute float glowSize;
+uniform float uPixelHeight;
+varying vec3 vColor;
+varying float vAlpha;
+void main() {
+  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mvPosition;
+  float depth = max(-mvPosition.z, 1e-4);
+  float rawSize = glowSize * projectionMatrix[1][1] * uPixelHeight * 0.5 / depth;
+  vColor = glowColor;
+  vAlpha = glowSize > 0.0 ? (rawSize < 1.0 ? rawSize * rawSize : 1.0) : 0.0;
+  gl_PointSize = clamp(rawSize, 1.0, 512.0);
+  #include <logdepthbuf_vertex>
+}
+`;
+
+export const GLOW_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+uniform sampler2D uMap;
+uniform float uOpacity;
+varying vec3 vColor;
+varying float vAlpha;
+void main() {
+  if (vAlpha <= 0.0) discard;
+  vec4 tex = texture2D(uMap, gl_PointCoord);
+  gl_FragColor = vec4(tex.rgb * vColor, tex.a * uOpacity * vAlpha);
+  #include <logdepthbuf_fragment>
+  #include <colorspace_fragment>
+}
+`;

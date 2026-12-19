@@ -34,6 +34,8 @@ const DEG = Math.PI / 180;
 const JD_J2000 = 2451545.0;
 export const K_GAUSS = 0.01720209895; // rad/giorno (sqrt GM_sun in AU^1.5/giorno)
 const OBLIQUITY = 23.4392911 * DEG;
+export const OBLIQUITY_COS = Math.cos(OBLIQUITY);
+export const OBLIQUITY_SIN = Math.sin(OBLIQUITY);
 
 export function julianDay(date: Date): number {
   return date.getTime() / 86400000 + 2440587.5;
@@ -54,9 +56,11 @@ export function solveKepler(meanAnomaly: number, e: number): number {
 
 /** Da coordinate eclittiche J2000 a equatoriali J2000. */
 export function eclipticToEqj(v: Vec3): Vec3 {
-  const c = Math.cos(OBLIQUITY);
-  const s = Math.sin(OBLIQUITY);
-  return { x: v.x, y: v.y * c - v.z * s, z: v.y * s + v.z * c };
+  return {
+    x: v.x,
+    y: v.y * OBLIQUITY_COS - v.z * OBLIQUITY_SIN,
+    z: v.y * OBLIQUITY_SIN + v.z * OBLIQUITY_COS,
+  };
 }
 
 /** Posizione kepleriana nel piano perifocale, ruotata in eclittica J2000. */

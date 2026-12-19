@@ -3,7 +3,13 @@
 // (30–50 UA). Le posizioni usano elementi kepleriani sintetici e due passi di
 // Newton (sufficienti per punti decorativi).
 
-import { eclipticToEqj, julianDay, K_GAUSS, type Vec3 } from './ephemeris';
+import {
+  julianDay,
+  K_GAUSS,
+  OBLIQUITY_COS,
+  OBLIQUITY_SIN,
+  type Vec3,
+} from './ephemeris';
 
 export interface BeltParticle {
   aAU: number;
@@ -13,6 +19,8 @@ export interface BeltParticle {
   omegaRad: number;
   m0Rad: number;
   nRadDay: number;
+  /** semiasse minore dell'orbita: a * sqrt(1 - e^2) */
+  bAU: number;
   /** trigonometria degli angoli orbitali, precalcolata una sola volta */
   cw: number;
   sw: number;
@@ -53,6 +61,7 @@ function makeParticle(
     omegaRad,
     m0Rad: m0Deg * DEG,
     nRadDay: K_GAUSS / Math.pow(aAU, 1.5),
+    bAU: aAU * Math.sqrt(1 - e * e),
     cw: Math.cos(omegaRad),
     sw: Math.sin(omegaRad),
     ci: Math.cos(iRad),
@@ -140,17 +149,21 @@ export function beltPositionEqjAtJdAU(p: BeltParticle, jd: number, out?: Vec3): 
     if (Math.abs(d) < 1e-9) break;
   }
   const xp = p.aAU * (Math.cos(E) - p.e);
-  const yp = p.aAU * Math.sqrt(1 - p.e * p.e) * Math.sin(E);
+  const yp = p.bAU * Math.sin(E);
   const x1 = xp * p.cw - yp * p.sw;
   const y1 = xp * p.sw + yp * p.cw;
   const y2 = y1 * p.ci;
   const z2 = y1 * p.si;
-  const eqj = eclipticToEqj({ x: x1 * p.cO - y2 * p.sO, y: x1 * p.sO + y2 * p.cO, z: z2 });
+  const xe = x1 * p.cO - y2 * p.sO;
+  const ye = x1 * p.sO + y2 * p.cO;
+  const x = xe;
+  const y = ye * OBLIQUITY_COS - z2 * OBLIQUITY_SIN;
+  const z = ye * OBLIQUITY_SIN + z2 * OBLIQUITY_COS;
   if (out) {
-    out.x = eqj.x;
-    out.y = eqj.y;
-    out.z = eqj.z;
+    out.x = x;
+    out.y = y;
+    out.z = z;
     return out;
   }
-  return eqj;
+  return { x, y, z };
 }

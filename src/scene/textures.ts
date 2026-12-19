@@ -61,6 +61,21 @@ export class TextureSet {
   }
 }
 
+/** Decodifica l'immagine fuori dal thread principale e la prepara per il flipY di Three. */
+async function loadImageBitmap(url: string): Promise<ImageBitmap> {
+  if (typeof createImageBitmap !== 'function') {
+    throw new Error('createImageBitmap non disponibile');
+  }
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const blob = await response.blob();
+  // Three ignora UNPACK_FLIP_Y_WEBGL per gli ImageBitmap: il flip va fatto qui.
+  return createImageBitmap(blob, {
+    imageOrientation: 'flipY',
+    premultiplyAlpha: 'none',
+  });
+}
+
 /** Carica in parallelo tutte le texture richieste, con fallback procedurale. */
 export async function loadTextures(
   baseUrl: string,
@@ -75,7 +90,14 @@ export async function loadTextures(
   await Promise.all(
     requests.map(async (req) => {
       try {
-        const tex = await loader.loadAsync(`${base}${req.file}`);
+        let tex: THREE.Texture;
+        try {
+          const bitmap = await loadImageBitmap(`${base}${req.file}`);
+          tex = new THREE.Texture(bitmap);
+        } catch {
+          // Fallback a HTMLImageElement se fetch/createImageBitmap non funziona.
+          tex = await loader.loadAsync(`${base}${req.file}`);
+        }
         tex.colorSpace = req.linear ? THREE.NoColorSpace : THREE.SRGBColorSpace;
         tex.anisotropy = maxAniso;
         tex.wrapS = THREE.RepeatWrapping;

@@ -36,9 +36,11 @@ export class CameraController {
     readonly camera: THREE.PerspectiveCamera,
     private dom: HTMLElement,
     private system: SolarSystem,
-    opts: { onFreeFlyChange?: (on: boolean) => void } = {},
+    opts: { onFreeFlyChange?: (on: boolean) => void; onActivity?: () => void } = {},
   ) {
     this.controls = new OrbitControls(camera, dom);
+    this.onActivity = opts.onActivity;
+    this.controls.addEventListener('change', () => this.onActivity?.());
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.rotateSpeed = 0.65;
@@ -67,6 +69,7 @@ export class CameraController {
 
   private onFreeFlyChange?: (on: boolean) => void;
   private onExitFreeFly?: () => void;
+  private onActivity?: () => void;
 
   setExitFreeFlyCallback(cb: () => void): void {
     this.onExitFreeFly = cb;
@@ -200,6 +203,7 @@ export class CameraController {
       this.controls.enabled = true;
     }
     this.onFreeFlyChange?.(on);
+    this.onActivity?.();
   }
 
   private bindFreeFly(): void {
@@ -207,6 +211,7 @@ export class CameraController {
       if (ev.repeat) return;
       if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLSelectElement) return;
       this.keys.add(ev.code);
+      if (this.freeFly) this.onActivity?.();
       if (ev.code === 'Escape' && this.freeFly) {
         this.setFreeFly(false);
         this.onExitFreeFly?.();
@@ -214,6 +219,7 @@ export class CameraController {
     });
     window.addEventListener('keyup', (ev) => {
       this.keys.delete(ev.code);
+      if (this.freeFly) this.onActivity?.();
     });
     window.addEventListener('blur', () => this.keys.clear());
 
@@ -229,12 +235,16 @@ export class CameraController {
       this.ptrX = ev.clientX;
       this.ptrY = ev.clientY;
       this.dom.setPointerCapture(ev.pointerId);
+      this.onActivity?.();
     });
     this.dom.addEventListener('pointermove', (ev) => {
       if (!this.freeFly) {
         if (this.panPending && Math.hypot(ev.clientX - this.ptrX, ev.clientY - this.ptrY) > 2) {
           this.detached = true;
         }
+        // OrbitControls emette 'change' solo oltre la soglia EPS: durante un
+        // drag/pan richiedi comunque il frame, anche per spostamenti piccoli.
+        if (ev.buttons !== 0 || this.panPending) this.onActivity?.();
         return;
       }
       if (!this.dragging) return;
@@ -245,6 +255,7 @@ export class CameraController {
       this.yaw -= dx * 0.0026;
       this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch - dy * 0.0026));
       this.camera.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ'));
+      this.onActivity?.();
     });
     this.dom.addEventListener('pointerup', (ev) => {
       this.panPending = false;
@@ -255,6 +266,7 @@ export class CameraController {
         } catch {
           /* noop */
         }
+        this.onActivity?.();
         return;
       }
       // click (non drag, tasto sinistro) su un corpo -> focus
@@ -275,6 +287,7 @@ export class CameraController {
         const baseDist = Math.max(this.camera.position.distanceTo(nodeRel), node.radius * 2);
         const step = -Math.sign(ev.deltaY) * Math.max(0.01, baseDist * 0.12);
         this.camera.position.addScaledVector(forward, step);
+        this.onActivity?.();
       },
       { passive: false },
     );
@@ -306,9 +319,15 @@ export class CameraController {
     this.tween = null;
   }
 
-  update(dtMs: number): void {
+  /** True se tween camera in corso o volo libero con tasti premuti. */
+  isAnimating(): boolean {
+    return this.tween !== null || (this.freeFly && this.keys.size > 0);
+  }
+
+  /** Avanza camera/tween; restituisce true se serve un altro frame. */
+  update(dtMs: number): boolean {
     const node = this.system.nodes.get(this.focusId);
-    if (!node) return;
+    if (!node) return false;
 
     if (this.freeFly) {
       const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
@@ -327,8 +346,9 @@ export class CameraController {
         const dist = Math.max(this.camera.position.distanceTo(nodeRel), node.radius * 3);
         const speed = Math.max(0.02, dist * 0.75) * (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 4 : 1);
         this.camera.position.addScaledVector(dir, (speed * dtMs) / 1000);
+        return true;
       }
-      return;
+      return false;
     }
 
     // insegui il corpo finché la vista non viene staccata con il pan libero:
@@ -354,9 +374,9 @@ export class CameraController {
         this.controls.target.set(0, 0, 0);
       }
       this.controls.update();
-      return;
+      return this.tween !== null;
     }
 
-    this.controls.update();
+    return this.controls.update();
   }
 }
