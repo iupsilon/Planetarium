@@ -6,9 +6,11 @@ import { BODIES, getBody, type BodyDef } from '../core/bodies';
 import { COMETS } from '../core/comets';
 import { RATE_PRESETS, SimClock } from '../core/clock';
 import type { EclipseKind } from '../core/eclipses';
+import { timelineEventsInRange, type TimelineEvent } from '../core/events';
 import { SATELLITES } from '../core/satellites';
 import { formatRate } from '../core/scale';
 import { t, type StringKey } from '../i18n';
+import type { EventsRequest, EventsResponse } from '../workers/events.worker';
 
 export type ToggleKey =
   | 'orbits'
@@ -19,11 +21,13 @@ export type ToggleKey =
   | 'moonLight'
   | 'satellites'
   | 'comets'
+  | 'minorBelts'
   | 'freeFly';
 
 export interface UiCallbacks {
   onFocus(id: string): void;
   onSeek(date: Date): void;
+  onScrub(date: Date): void;
   onPlayPause(): void;
   onNow(): void;
   onRate(rate: number): void;
@@ -31,6 +35,7 @@ export interface UiCallbacks {
   onResetView(): void;
   onFreeFly(on: boolean): void;
   onEclipse(kind: EclipseKind): void;
+  onTimelineEvent(event: TimelineEvent): void;
 }
 
 export interface UiState {
@@ -46,6 +51,7 @@ export interface UiState {
   moonLight: boolean;
   satellites: boolean;
   comets: boolean;
+  minorBelts: boolean;
 }
 
 export interface InfoRow {
@@ -128,7 +134,37 @@ const ORBIT_DOT: Record<string, string> = {
   eris: '#a69bcf',
   makemake: '#d69eb0',
   haumea: '#9bc4c9',
+  vesta: '#b9aa96',
+  pallas: '#9fa6ad',
+  hygiea: '#8f969c',
+  juno: '#b0a79a',
+  eros: '#a8957e',
+  psyche: '#a6a2a0',
+  ida: '#91867a',
+  bennu: '#77706a',
+  arrokoth: '#a9b4c2',
+  quaoar: '#b8b1a8',
+  orcus: '#9fa8b5',
+  varuna: '#8f9fb1',
 };
+
+const DAY_MS = 86400000;
+const SCRUB_WINDOWS: { days: number; key: StringKey }[] = [
+  { days: 30, key: 'tlWindow1m' },
+  { days: 182.625, key: 'tlWindow6m' },
+  { days: 365.25, key: 'tlWindow1y' },
+  { days: 1826.25, key: 'tlWindow5y' },
+  { days: 7305, key: 'tlWindow20y' },
+];
+
+const EVENT_DATE_FMT = new Intl.DateTimeFormat('it-IT', {
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  timeZone: 'UTC',
+});
 
 interface PanelBody {
   id: string;
@@ -171,6 +207,23 @@ export class Ui {
   private rateBtns = new Map<number, HTMLButtonElement>();
   private infoEl!: HTMLElement;
   private toggleInputs = new Map<ToggleKey, HTMLInputElement>();
+  private scrubInput!: HTMLInputElement;
+  private scrubFill!: HTMLElement;
+  private scrubMarkersEl!: HTMLElement;
+  private scrubPrevBtn!: HTMLButtonElement;
+  private scrubNextBtn!: HTMLButtonElement;
+  private scrubStartMs = 0;
+  private scrubEndMs = 0;
+  private scrubCurrentMs = Date.now();
+  private scrubWindowDays = 365.25;
+  private scrubDragging = false;
+  private scrubEvents: TimelineEvent[] = [];
+  private scrubEventsKey = '';
+  private scrubEventsDirty = false;
+  private scrubRefreshTimer: number | undefined;
+  private eventsWorker: Worker | null = null;
+  private eventsWorkerFailed = false;
+  private eventsReqId = 0;
 
   constructor(
     private cb: UiCallbacks,
@@ -182,10 +235,13 @@ export class Ui {
     this.labelsEl = document.getElementById('labels')!;
     this.buildHud();
     this.buildPanel(state);
+    this.initEventsWorker();
     this.buildTimeline(state);
     this.syncPanelClearance();
     if (typeof ResizeObserver !== 'undefined') {
-      new ResizeObserver(() => this.syncPanelClearance()).observe(this.timelineEl);
+      const ro = new ResizeObserver(() => this.syncPanelClearance());
+      ro.observe(this.timelineEl);
+      ro.observe(this.hudEl);
     }
     window.addEventListener('resize', () => this.syncPanelClearance());
     this.setFocus(state.focusedId);
@@ -194,11 +250,13 @@ export class Ui {
     this.setFreeFly(state.freeFly);
   }
 
-  /** Spazio inferiore del pannello = altezza reale della timeline, così non si sovrappongono. */
+  /** Spazio inferiore del pannello = altezza reale della timeline e dell'HUD. */
   private syncPanelClearance(): void {
     const rect = this.timelineEl.getBoundingClientRect();
     const clearance = Math.max(96, Math.round(window.innerHeight - rect.top + 12));
     document.documentElement.style.setProperty('--tl-clearance', `${clearance}px`);
+    const hudRect = this.hudEl.getBoundingClientRect();
+    document.documentElement.style.setProperty('--hud-clearance', `${Math.round(hudRect.bottom + 8)}px`);
   }
 
   private buildHud(): void {
@@ -300,6 +358,18 @@ export class Ui {
         title: t('groupDwarfs'),
         extra: 'pianeti nani dwarf',
         defs: BODIES.filter((b) => b.kind === 'dwarf').map(toPanel),
+      },
+      {
+        key: 'asteroids',
+        title: t('groupAsteroids'),
+        extra: 'fascia asteroidi asteroid belt',
+        defs: BODIES.filter((b) => b.kind === 'asteroid').map(toPanel),
+      },
+      {
+        key: 'kuiper',
+        title: t('groupKuiper'),
+        extra: 'fascia di kuiper kuiper belt oggetti transnettuniani',
+        defs: BODIES.filter((b) => b.kind === 'kuiper').map(toPanel),
       },
     ];
     const parentIds = [...new Set(BODIES.filter((b) => b.kind === 'moon').map((b) => b.parent!))];
@@ -468,6 +538,7 @@ export class Ui {
       { key: 'moonLight', label: 'optMoonLight', checked: state.moonLight },
       { key: 'satellites', label: 'optSatellites', checked: state.satellites },
       { key: 'comets', label: 'optComets', checked: state.comets },
+      { key: 'minorBelts', label: 'optMinorBelts', checked: state.minorBelts },
       { key: 'freeFly', label: 'optFreeFly', checked: state.freeFly },
     ];
     for (const td of toggleDefs) {
@@ -609,6 +680,7 @@ export class Ui {
     this.dateInput.min = '0001-01-01T00:00:00';
     this.dateInput.max = '4000-12-31T23:59:59';
     this.dateInput.className = 'date-input';
+    this.dateInput.setAttribute('aria-label', t('tlDateLabel'));
     dateLabel.appendChild(this.dateInput);
     row1.appendChild(dateLabel);
 
@@ -647,6 +719,7 @@ export class Ui {
     rateWrap.appendChild(this.rateLabel);
     row1.appendChild(rateWrap);
     this.timelineEl.appendChild(row1);
+    this.buildScrubber();
 
     const row2 = document.createElement('div');
     row2.className = 'tl-row tl-row2';
@@ -682,6 +755,294 @@ export class Ui {
       row2.appendChild(b);
     }
     this.timelineEl.appendChild(row2);
+  }
+
+  private buildScrubber(): void {
+    const row = document.createElement('div');
+    row.className = 'tl-row tl-row-scrub';
+
+    const prev = document.createElement('button');
+    prev.type = 'button';
+    prev.className = 'tl-btn tl-step';
+    prev.textContent = '⏮';
+    prev.title = t('tlPrevEvent');
+    prev.setAttribute('aria-label', t('tlPrevEvent'));
+    prev.addEventListener('click', () => this.stepEvent(-1));
+    this.scrubPrevBtn = prev;
+    row.appendChild(prev);
+
+    const wrap = document.createElement('div');
+    wrap.className = 'scrub-wrap';
+    const track = document.createElement('div');
+    track.className = 'scrub-track';
+    const fill = document.createElement('div');
+    fill.className = 'scrub-fill';
+    track.appendChild(fill);
+    wrap.appendChild(track);
+
+    const markers = document.createElement('div');
+    markers.className = 'scrub-markers';
+    wrap.appendChild(markers);
+    this.scrubMarkersEl = markers;
+    this.scrubFill = fill;
+
+    const input = document.createElement('input');
+    input.type = 'range';
+    input.className = 'scrub-input';
+    input.min = '0';
+    input.max = '1000';
+    input.step = '1';
+    input.title = t('tlScrubTitle');
+    input.setAttribute('aria-label', 'Posizione nella finestra temporale');
+    input.setAttribute('aria-describedby', 'scrub-help');
+    const endDrag = () => {
+      if (!this.scrubDragging) return;
+      this.scrubDragging = false;
+      if (this.scrubEventsDirty) {
+        this.scrubEventsDirty = false;
+        this.refreshScrubEvents(true);
+      }
+    };
+    input.addEventListener('pointerdown', () => {
+      this.scrubDragging = true;
+    });
+    input.addEventListener('pointerup', endDrag);
+    input.addEventListener('pointercancel', endDrag);
+    input.addEventListener('blur', endDrag);
+    window.addEventListener('pointerup', endDrag);
+    input.addEventListener('input', () => {
+      const span = this.scrubEndMs - this.scrubStartMs;
+      const frac = Number(input.value) / 1000;
+      const raw = this.scrubStartMs + frac * span;
+      const snapped = this.snapScrub(raw);
+      // Trascinando oltre il bordo la finestra scorre con la data.
+      if (this.scrubDragging && (frac <= 0.02 || frac >= 0.98)) {
+        this.recenterScrub(snapped, true);
+      } else {
+        this.paintScrub(snapped);
+      }
+      this.cb.onScrub(new Date(snapped));
+    });
+    wrap.appendChild(input);
+    this.scrubInput = input;
+    row.appendChild(wrap);
+
+    const next = document.createElement('button');
+    next.type = 'button';
+    next.className = 'tl-btn tl-step';
+    next.textContent = '⏭';
+    next.title = t('tlNextEvent');
+    next.setAttribute('aria-label', t('tlNextEvent'));
+    next.addEventListener('click', () => this.stepEvent(1));
+    this.scrubNextBtn = next;
+    row.appendChild(next);
+
+    const winLabel = document.createElement('label');
+    winLabel.className = 'tl-field tl-window';
+    const winText = document.createElement('span');
+    winText.textContent = t('tlWindow');
+    winLabel.appendChild(winText);
+    const sel = document.createElement('select');
+    sel.className = 'tl-select';
+    sel.setAttribute('aria-label', t('tlWindow'));
+    for (const w of SCRUB_WINDOWS) {
+      const opt = document.createElement('option');
+      opt.value = String(w.days);
+      opt.textContent = t(w.key);
+      sel.appendChild(opt);
+    }
+    sel.value = String(this.scrubWindowDays);
+    sel.addEventListener('change', () => {
+      this.scrubWindowDays = Number(sel.value) || 365.25;
+      this.recenterScrub(this.scrubCurrentMs, true);
+    });
+    winLabel.appendChild(sel);
+    row.appendChild(winLabel);
+
+    const help = document.createElement('span');
+    help.id = 'scrub-help';
+    help.className = 'sr-only';
+    help.textContent = t('tlScrubTitle');
+    row.appendChild(help);
+
+    this.timelineEl.appendChild(row);
+    this.recenterScrub(Date.now(), true);
+  }
+
+  private recenterScrub(centerMs: number, force: boolean): void {
+    const span = this.scrubWindowDays * 2 * DAY_MS;
+    let start = centerMs - span / 2;
+    let end = centerMs + span / 2;
+    if (start < SimClock.MIN_MS) {
+      start = SimClock.MIN_MS;
+      end = Math.min(SimClock.MAX_MS, start + span);
+    }
+    if (end > SimClock.MAX_MS) {
+      end = SimClock.MAX_MS;
+      start = Math.max(SimClock.MIN_MS, end - span);
+    }
+    this.scrubStartMs = start;
+    this.scrubEndMs = end;
+    this.paintScrub(centerMs);
+    this.refreshScrubEvents(force);
+  }
+
+  private paintScrub(ms: number): void {
+    const span = this.scrubEndMs - this.scrubStartMs;
+    const frac = span > 0 ? Math.max(0, Math.min(1, (ms - this.scrubStartMs) / span)) : 0;
+    this.scrubCurrentMs = ms;
+    this.scrubFill.style.width = `${(frac * 100).toFixed(2)}%`;
+    const val = String(Math.round(frac * 1000));
+    if (this.scrubInput.value !== val) this.scrubInput.value = val;
+    this.scrubInput.setAttribute('aria-valuetext', `${EVENT_DATE_FMT.format(new Date(ms))} UTC`);
+    this.updateStepButtons();
+  }
+
+  private updateStepButtons(): void {
+    if (!this.scrubPrevBtn || !this.scrubNextBtn) return;
+    const t = this.scrubCurrentMs;
+    let hasPrev = false;
+    let hasNext = false;
+    for (const ev of this.scrubEvents) {
+      if (ev.timeMs < t - 1000) hasPrev = true;
+      else if (ev.timeMs > t + 1000) hasNext = true;
+    }
+    this.scrubPrevBtn.disabled = !hasPrev;
+    this.scrubNextBtn.disabled = !hasNext;
+  }
+
+  private initEventsWorker(): void {
+    if (typeof Worker === 'undefined') {
+      this.eventsWorkerFailed = true;
+      return;
+    }
+    try {
+      this.eventsWorker = new Worker(new URL('../workers/events.worker.ts', import.meta.url), {
+        type: 'module',
+      });
+      this.eventsWorker.onmessage = (ev: MessageEvent<EventsResponse>) => {
+        const data = ev.data;
+        if (!data || data.id !== this.eventsReqId) return;
+        if (data.error || !data.events) {
+          this.disableEventsWorker();
+          return;
+        }
+        this.scrubEvents = data.events;
+        this.renderScrubMarkers();
+      };
+      this.eventsWorker.onerror = () => this.disableEventsWorker();
+    } catch {
+      this.eventsWorkerFailed = true;
+    }
+  }
+
+  private disableEventsWorker(): void {
+    this.eventsWorkerFailed = true;
+    this.eventsWorker?.terminate();
+    this.eventsWorker = null;
+    // Riprova in modo sincrono sulla finestra corrente.
+    if (this.scrubStartMs < this.scrubEndMs) this.refreshScrubEvents(true);
+  }
+
+  private refreshScrubEvents(force: boolean): void {
+    const start = this.scrubStartMs;
+    const end = this.scrubEndMs;
+    const key = `${Math.round(start)}:${Math.round(end)}`;
+    if (!force && key === this.scrubEventsKey) return;
+    if (this.scrubDragging) {
+      this.scrubEventsDirty = true;
+      return;
+    }
+    this.scrubEventsKey = key;
+    const reqId = ++this.eventsReqId;
+    window.clearTimeout(this.scrubRefreshTimer);
+    if (this.eventsWorker && !this.eventsWorkerFailed) {
+      const req: EventsRequest = { id: reqId, startMs: start, endMs: end, maxEvents: 400 };
+      this.eventsWorker.postMessage(req);
+      return;
+    }
+    this.scrubRefreshTimer = window.setTimeout(() => {
+      if (reqId !== this.eventsReqId || this.scrubStartMs !== start || this.scrubEndMs !== end) return;
+      try {
+        this.scrubEvents = timelineEventsInRange(new Date(start), new Date(end), 400);
+      } catch {
+        this.scrubEvents = [];
+      }
+      this.renderScrubMarkers();
+    }, 0);
+  }
+
+  private renderScrubMarkers(): void {
+    this.scrubMarkersEl.textContent = '';
+    this.updateStepButtons();
+    const span = this.scrubEndMs - this.scrubStartMs;
+    if (!(span > 0)) return;
+    const buttons: HTMLButtonElement[] = [];
+    for (const ev of this.scrubEvents) {
+      if (ev.timeMs < this.scrubStartMs || ev.timeMs > this.scrubEndMs) continue;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `scrub-marker ${ev.kind}`;
+      b.style.left = `${(((ev.timeMs - this.scrubStartMs) / span) * 100).toFixed(3)}%`;
+      const label = `${ev.label} · ${EVENT_DATE_FMT.format(ev.date)} UTC`;
+      b.title = label;
+      b.setAttribute('aria-label', label);
+      b.tabIndex = buttons.length === 0 ? 0 : -1;
+      b.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.paintScrub(ev.timeMs);
+        this.cb.onTimelineEvent(ev);
+      });
+      b.addEventListener('focus', () => {
+        for (const other of buttons) other.tabIndex = other === b ? 0 : -1;
+      });
+      this.scrubMarkersEl.appendChild(b);
+      buttons.push(b);
+    }
+    this.scrubMarkersEl.onkeydown = (e) => {
+      if (!buttons.length) return;
+      const idx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      if (idx < 0) return;
+      let next = idx;
+      if (e.key === 'ArrowRight') next = Math.min(buttons.length - 1, idx + 1);
+      else if (e.key === 'ArrowLeft') next = Math.max(0, idx - 1);
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = buttons.length - 1;
+      else return;
+      e.preventDefault();
+      buttons[next].focus();
+    };
+  }
+
+  private snapScrub(rawMs: number): number {
+    const span = this.scrubEndMs - this.scrubStartMs;
+    const tolerance = Math.min(7 * DAY_MS, span * 0.008);
+    let best = rawMs;
+    let bestDelta = tolerance;
+    for (const ev of this.scrubEvents) {
+      const d = Math.abs(ev.timeMs - rawMs);
+      if (d < bestDelta) {
+        best = ev.timeMs;
+        bestDelta = d;
+      }
+    }
+    return best;
+  }
+
+  private stepEvent(dir: -1 | 1): void {
+    const t = this.scrubCurrentMs;
+    let best: TimelineEvent | null = null;
+    for (const ev of this.scrubEvents) {
+      if (dir > 0 ? ev.timeMs > t + 1000 : ev.timeMs < t - 1000) {
+        if (!best || (dir > 0 ? ev.timeMs < best.timeMs : ev.timeMs > best.timeMs)) {
+          best = ev;
+        }
+      }
+    }
+    if (!best) return;
+    this.paintScrub(best.timeMs);
+    this.cb.onTimelineEvent(best);
   }
 
   private applyDate(): void {
@@ -753,6 +1114,15 @@ export class Ui {
   }
 
   setDate(date: Date): void {
+    const t = date.getTime();
+    this.scrubCurrentMs = t;
+    if (this.scrubInput && !this.scrubDragging) {
+      if (t < this.scrubStartMs || t > this.scrubEndMs) {
+        this.recenterScrub(t, false);
+      } else {
+        this.paintScrub(t);
+      }
+    }
     if (document.activeElement === this.dateInput) return;
     const v = date.toISOString().slice(0, 19);
     if (this.dateInput.value !== v) this.dateInput.value = v;

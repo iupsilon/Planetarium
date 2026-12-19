@@ -31,9 +31,7 @@ function typeName(kind: Astronomy.EclipseKind): string {
   }
 }
 
-/** Prima eclissi solare globale successiva all'istante indicato. */
-export function nextSolarEclipse(after: Date): EclipseInfo {
-  const info = Astronomy.SearchGlobalSolarEclipse(after);
+function solarInfo(info: Astronomy.GlobalSolarEclipseInfo): EclipseInfo {
   return {
     kind: 'solar',
     type: typeName(info.kind),
@@ -44,13 +42,34 @@ export function nextSolarEclipse(after: Date): EclipseInfo {
   };
 }
 
-/** Prima eclissi lunare successiva all'istante indicato. */
-export function nextLunarEclipse(after: Date): EclipseInfo {
-  const info = Astronomy.SearchLunarEclipse(after);
+function lunarInfo(info: Astronomy.LunarEclipseInfo): EclipseInfo {
   return {
     kind: 'lunar',
     type: typeName(info.kind),
     peak: info.peak.date,
     obscuration: info.obscuration,
   };
+}
+
+/** Prima eclissi solare globale successiva all'istante indicato. */
+export function nextSolarEclipse(after: Date): EclipseInfo {
+  return solarInfo(Astronomy.SearchGlobalSolarEclipse(after));
+}
+
+/**
+ * Eclissi solare globale consecutiva a quella con picco `prevPeak`.
+ * Usa l'iteratore interno (più veloce di una nuova ricerca da zero).
+ */
+export function followingSolarEclipse(prevPeak: Date): EclipseInfo {
+  return solarInfo(Astronomy.NextGlobalSolarEclipse(prevPeak));
+}
+
+/** Prima eclissi lunare successiva all'istante indicato. */
+export function nextLunarEclipse(after: Date): EclipseInfo {
+  return lunarInfo(Astronomy.SearchLunarEclipse(after));
+}
+
+/** Eclissi lunare consecutiva a quella con picco `prevPeak`. */
+export function followingLunarEclipse(prevPeak: Date): EclipseInfo {
+  return lunarInfo(Astronomy.NextLunarEclipse(prevPeak));
 }

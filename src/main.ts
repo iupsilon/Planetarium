@@ -9,6 +9,8 @@ import {
   nextPerihelionDate,
 } from './core/comets';
 import { nextLunarEclipse, nextSolarEclipse, type EclipseKind } from './core/eclipses';
+import { EphemerisClient } from './core/ephemerisClient';
+import type { TimelineEvent } from './core/events';
 import { len3, orbitalPeriodDays, sub3 } from './core/ephemeris';
 import { SAT_BY_ID, satellitePeriodMin } from './core/satellites';
 import { AU_KM } from './core/scale';
@@ -40,6 +42,7 @@ async function main(): Promise<void> {
   const moonOn = params.get('moon') !== '0';
   const satellitesOn = params.get('sats') !== '0';
   const cometsOn = params.get('comets') !== '0';
+  const minorBeltsOn = params.get('belts') !== '0';
   const fly = params.get('fly') === '1';
   const rateParam = Number(params.get('rate'));
   const startRate = Number.isFinite(rateParam) && rateParam >= 1 ? Math.min(rateParam, SimClock.MAX_RATE) : 1;
@@ -109,6 +112,7 @@ async function main(): Promise<void> {
     moonLight: moonOn,
     satellites: satellitesOn,
     comets: cometsOn,
+    minorBelts: minorBeltsOn,
   });
 
   let showLabels = labelsOn;
@@ -127,6 +131,7 @@ async function main(): Promise<void> {
     moonLight: moonOn,
     satellites: satellitesOn,
     comets: cometsOn,
+    minorBelts: minorBeltsOn,
   };
 
   let ui!: Ui;
@@ -154,6 +159,7 @@ async function main(): Promise<void> {
       if (!system.moonLightOn) p.set('moon', '0');
       if (!system.satellitesOn) p.set('sats', '0');
       if (!system.cometsOn) p.set('comets', '0');
+      if (!system.minorBeltsOn) p.set('belts', '0');
       if (controller.freeFly) p.set('fly', '1');
       history.replaceState(null, '', `?${p.toString()}`);
     }, 350);
@@ -169,6 +175,12 @@ async function main(): Promise<void> {
       clock.seek(date);
       if (clock.isPaused()) clock.play();
       ui.setPaused(false);
+      scheduleUrl();
+    },
+    onScrub(date: Date) {
+      clock.seek(date);
+      if (!clock.isPaused()) clock.pause();
+      ui.setPaused(true);
       scheduleUrl();
     },
     onPlayPause() {
@@ -215,6 +227,9 @@ async function main(): Promise<void> {
         case 'comets':
           system.setToggles({ cometsOn: on });
           break;
+        case 'minorBelts':
+          system.setToggles({ minorBeltsOn: on });
+          break;
       }
       scheduleUrl();
     },
@@ -237,9 +252,23 @@ async function main(): Promise<void> {
       ui.setFocus(target);
       scheduleUrl();
     },
+    onTimelineEvent(event: TimelineEvent) {
+      clock.seek(event.date);
+      clock.pause();
+      ui.setPaused(true);
+      const target = isKnownTarget(event.focusId) ? event.focusId : 'earth';
+      if (target.startsWith('comet-')) {
+        system.setToggles({ cometsOn: true });
+        ui.setToggleChecked('comets', true);
+      }
+      controller.focus(target);
+      ui.setFocus(target);
+      scheduleUrl();
+    },
   };
 
   ui = new Ui(callbacks, uiState);
+  ui.setDate(clock.now());
   controller.setClickFocus((id) => callbacks.onFocus(id));
 
   if (requestedFocus && isKnownTarget(requestedFocus)) {
@@ -255,8 +284,18 @@ async function main(): Promise<void> {
   // --- scorciatoie tastiera ---
   window.addEventListener('keydown', (ev) => {
     if (ev.repeat) return;
-    const target = ev.target as HTMLElement | null;
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) return;
+    const targetNode = ev.target as HTMLElement | null;
+    const tag = targetNode?.tagName;
+    if (
+      tag === 'INPUT' ||
+      tag === 'SELECT' ||
+      tag === 'TEXTAREA' ||
+      targetNode?.isContentEditable
+    ) {
+      return;
+    }
+    // Spazio su un controllo attivabile deve premere quel controllo, non il play globale.
+    if (ev.code === 'Space' && targetNode?.closest('button, a, summary, [role="button"]')) return;
     switch (ev.code) {
       case 'Space':
         ev.preventDefault();
@@ -404,12 +443,15 @@ async function main(): Promise<void> {
       if (def.kind === 'moon' || def.kind === 'satellite') {
         if (focusId !== def.parent && focusId !== def.id) continue;
       }
+      if ((def.kind === 'asteroid' || def.kind === 'kuiper') && focusId !== def.id) continue;
       out.push({ id: def.id, name: def.name, pos: node.renderPos, kind: def.kind });
     }
     return out;
   };
 
   // --- loop ---
+  const ephemeris = new EphemerisClient();
+  window.addEventListener('pagehide', () => ephemeris.dispose(), { once: true });
   let last = performance.now();
   let lastHud = 0;
   let lastInfo = 0;
@@ -421,7 +463,8 @@ async function main(): Promise<void> {
 
     clock.tick(dt);
     const date = clock.now();
-    system.update(date, dt);
+    const frameData = ephemeris.sample(date);
+    system.update(date, dt, frameData);
     controller.update(dt);
     system.applyViewOrigin(controller.getOrigin());
 

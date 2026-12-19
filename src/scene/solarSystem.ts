@@ -4,29 +4,25 @@ import * as THREE from 'three';
 import { BODIES, getBody, type BodyDef } from '../core/bodies';
 import {
   COMETS,
-  cometHelioEqjAU,
   sampleCometOrbitEqjAU,
   type CometDef,
 } from '../core/comets';
 import {
   SATELLITES,
-  makeSatelliteFrame,
   sampleSatelliteOrbit,
-  satellitePositionEqjAU,
-  satelliteStateEqj,
   type SatDef,
-  type SatelliteFrame,
   type SatellitePropagation,
 } from '../core/satellites';
 import {
   earthIlluminationFromMoon,
-  ephemerisSnapshot,
   gmstRadians,
+  len3,
   moonIllumination,
   sampleOrbitEqj,
   scale3,
   type Vec3,
 } from '../core/ephemeris';
+import { buildEphemerisFrame, type EphemerisFrame } from '../core/frame';
 import {
   AU_KM,
   displayHelio,
@@ -48,6 +44,7 @@ import {
   SUN_FRAG,
 } from './shaders';
 import { type TextureSet, makeGlowTexture } from './textures';
+import { MinorBelts } from './minorBelts';
 
 export interface SolarSystemOptions {
   mode: ScaleMode;
@@ -57,6 +54,7 @@ export interface SolarSystemOptions {
   moonLight: boolean;
   satellites: boolean;
   comets: boolean;
+  minorBelts: boolean;
 }
 
 export interface SatelliteRuntimeState {
@@ -84,6 +82,9 @@ export interface BodyNode {
   glowSprite?: THREE.Sprite;
   satDef?: SatDef;
   cometDef?: CometDef;
+  tailGroup?: THREE.Group;
+  tailIon?: THREE.Mesh;
+  tailDust?: THREE.Mesh;
   satState?: SatelliteRuntimeState;
   satOk?: boolean;
   tintQuat: THREE.Quaternion;
@@ -124,8 +125,10 @@ export class SolarSystem {
   moonLightOn: boolean;
   satellitesOn: boolean;
   cometsOn: boolean;
+  minorBeltsOn: boolean;
   focusedId = 'sun';
   private sunGlow: THREE.Sprite;
+  readonly belts = new MinorBelts();
   private orbitEpochMs = 0;
   private orbitWallMs = 0;
   private orbitCursor = 0;
@@ -144,10 +147,13 @@ export class SolarSystem {
     this.moonLightOn = opts.moonLight;
     this.satellitesOn = opts.satellites;
     this.cometsOn = opts.comets;
+    this.minorBeltsOn = opts.minorBelts;
 
     this.buildStars();
     this.buildBodies();
     this.buildExtras();
+    this.scene.add(this.belts.group);
+    this.belts.setVisible(this.minorBeltsOn);
     this.sunGlow = this.buildSunGlow();
     this.applyScale();
   }
@@ -317,6 +323,34 @@ export class SolarSystem {
         group.add(glowSprite);
       }
 
+      // Code delle comete: due coni additivi orientati dal Sole verso la cometa.
+      // Ionica (blu, sottile) e polverosa (calda, più larga e corta).
+      let tailGroup: THREE.Group | undefined;
+      let tailIon: THREE.Mesh | undefined;
+      let tailDust: THREE.Mesh | undefined;
+      if (cometDef) {
+        const makeTail = (color: number, opacity: number): THREE.Mesh => {
+          const geo = new THREE.CylinderGeometry(1, 0.07, 1, 16, 1, true);
+          const mat = new THREE.MeshBasicMaterial({
+            color,
+            transparent: true,
+            opacity,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          });
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.frustumCulled = false;
+          mesh.renderOrder = 3;
+          return mesh;
+        };
+        tailIon = makeTail(0x8fd4ff, 0.42);
+        tailDust = makeTail(0xffd39a, 0.28);
+        tailGroup = new THREE.Group();
+        tailGroup.add(tailIon, tailDust);
+        group.add(tailGroup);
+      }
+
       this.scene.add(group);
       const node: BodyNode = {
         def,
@@ -330,6 +364,9 @@ export class SolarSystem {
         glowSprite,
         satDef,
         cometDef,
+        tailGroup,
+        tailIon,
+        tailDust,
         tintQuat: new THREE.Quaternion(),
       };
       this.nodes.set(def.id, node);
@@ -392,7 +429,8 @@ export class SolarSystem {
 
   private buildOrbitLine(node: BodyNode): void {
     if (node.def.kind === 'star') return;
-    const count = node.cometDef ? 160 : node.satDef ? 72 : ORBIT_SAMPLES;
+    const minor = node.def.kind === 'asteroid' || node.def.kind === 'kuiper';
+    const count = node.cometDef ? 160 : node.satDef ? 72 : minor ? 96 : ORBIT_SAMPLES;
     const geo = new THREE.BufferGeometry();
     const arr = new Float32Array(count * 3);
     geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
@@ -487,6 +525,8 @@ export class SolarSystem {
         r = this.mode === 'real' ? earthR * 0.012 : earthR * 0.035;
       } else if (node.cometDef) {
         r = Math.max(displayRadius(5, this.mode), this.mode === 'real' ? 1.2e-5 : 0.24);
+      } else if (node.def.kind === 'asteroid' || node.def.kind === 'kuiper') {
+        r = Math.max(r, this.mode === 'real' ? 0.00004 : 0.11);
       }
       node.radius = r;
       node.mesh.scale.setScalar(r);
@@ -502,6 +542,7 @@ export class SolarSystem {
       const scale = node.def.kind === 'star' ? r * 5.5 : 0;
       if (scale > 0) this.sunGlow.scale.setScalar(scale);
     }
+    this.belts.setMode(this.mode);
     this.orbitEpochMs = 0;
     this.satOrbitCursor = 0;
   }
@@ -532,6 +573,7 @@ export class SolarSystem {
         | 'moonLightOn'
         | 'satellitesOn'
         | 'cometsOn'
+        | 'minorBeltsOn'
       >
     >,
   ): void {
@@ -542,6 +584,11 @@ export class SolarSystem {
     if (t.moonLightOn !== undefined) this.moonLightOn = t.moonLightOn;
     if (t.satellitesOn !== undefined) this.satellitesOn = t.satellitesOn;
     if (t.cometsOn !== undefined) this.cometsOn = t.cometsOn;
+    if (t.minorBeltsOn !== undefined) {
+      this.minorBeltsOn = t.minorBeltsOn;
+      this.belts.setVisible(t.minorBeltsOn);
+      this.orbitEpochMs = 0;
+    }
     if (this.showOrbits && !prevOrbits) this.orbitEpochMs = 0;
     this.updateOrbitVisibility();
   }
@@ -563,6 +610,10 @@ export class SolarSystem {
         node.orbitLine.visible = show;
       } else if (def.kind === 'comet') {
         node.orbitLine.visible = this.showOrbits && this.cometsOn;
+      } else if (def.kind === 'asteroid' || def.kind === 'kuiper') {
+        // Le orbite dei corpi minori nominati compaiono solo se focalizzati:
+        // le fasce procedurali restano il riferimento visivo di insieme.
+        node.orbitLine.visible = this.showOrbits && this.focusedId === def.id;
       } else {
         node.orbitLine.visible = this.showOrbits;
       }
@@ -576,11 +627,11 @@ export class SolarSystem {
   }
 
   /** Aggiorna posizioni reali/display, orientamenti, uniform e orbite per l'istante dato. */
-  update(date: Date, dtMs: number): void {
+  update(date: Date, dtMs: number, frame?: EphemerisFrame): void {
     const t = date.getTime();
     const earthNode = this.nodes.get('earth')!;
     const moonNode = this.nodes.get('moon')!;
-    const snap = ephemerisSnapshot(date);
+    const snap = frame ?? buildEphemerisFrame(date);
     const earthHelio = snap.helio.get('earth')!;
     const moonRel = snap.moonOffsets.get('moon')!;
 
@@ -612,10 +663,9 @@ export class SolarSystem {
       node.pos.set(p.x, p.y, p.z);
     }
 
-    // 2b) satelliti artificiali (TLE/SGP4) e comete (Kepler)
-    // Un solo frame di rotazione EQD→EQJ condiviso da tutti i satelliti;
-    // quota/velocità complete solo per il satellite focalizzato.
-    let satFrame: SatelliteFrame | null = null;
+    // 2b) satelliti artificiali (TLE/SGP4) e comete (Kepler) dallo snapshot
+    // condiviso (worker o fallback). Quota/velocità complete solo per il
+    // satellite focalizzato; le posizioni di tutti gli altri arrivano comunque.
     for (const node of this.nodes.values()) {
       if (node.satDef) {
         const focused = this.focusedId === node.def.id;
@@ -623,41 +673,36 @@ export class SolarSystem {
           node.group.visible = false;
           continue;
         }
-        satFrame ??= makeSatelliteFrame(date);
-        if (focused) {
-          const st = satelliteStateEqj(node.satDef, date, satFrame);
-          if (st) {
-            this.applySatellitePosition(node, earthNode, earthHelio, st.offsetEqjAU);
+        const st = snap.satellites.get(node.def.id);
+        if (st) {
+          this.applySatellitePosition(node, earthNode, earthHelio, st.offsetEqjAU);
+          node.satOk = true;
+          node.group.visible = this.satellitesOn;
+          if (focused) {
             node.satState = {
               altitudeKm: st.altitudeKm,
               speedKmS: st.speedKmS,
               periodMin: st.periodMin,
-              epoch: st.epoch,
+              epoch: new Date(st.epochMs),
               tleAgeDays: st.tleAgeDays,
               mode: st.mode,
               ok: true,
             };
-            node.satOk = true;
-            node.group.visible = this.satellitesOn;
-          } else {
-            this.clearSatellitePosition(node, earthNode, earthHelio);
           }
         } else {
-          const pos = satellitePositionEqjAU(node.satDef, date, satFrame);
-          if (pos) {
-            this.applySatellitePosition(node, earthNode, earthHelio, pos.offsetEqjAU);
-            node.satOk = true;
-            node.group.visible = this.satellitesOn;
-          } else {
-            this.clearSatellitePosition(node, earthNode, earthHelio);
-          }
+          this.clearSatellitePosition(node, earthNode, earthHelio);
         }
       } else if (node.cometDef) {
-        const p = cometHelioEqjAU(node.cometDef, date);
-        node.helioEqjAU = p;
-        const dp = displayHelio(p, this.mode);
-        node.pos.set(dp.x, dp.y, dp.z);
-        node.group.visible = this.cometsOn;
+        const p = snap.comets.get(node.def.id);
+        if (p) {
+          node.helioEqjAU = p;
+          const dp = displayHelio(p, this.mode);
+          node.pos.set(dp.x, dp.y, dp.z);
+          this.updateCometTail(node, p);
+          node.group.visible = this.cometsOn;
+        }
+      } else if (node.def.kind === 'asteroid' || node.def.kind === 'kuiper') {
+        node.group.visible = this.minorBeltsOn || this.focusedId === node.def.id;
       }
     }
 
@@ -732,6 +777,9 @@ export class SolarSystem {
       node.ringMesh.quaternion.copy(node.tintQuat).multiply(qFlat);
     }
 
+    // fasce procedurali (posizioni eliocentriche; l'origine è applicata dopo)
+    this.belts.update(date);
+
     // 6) orbite (ricalcolo se il tempo simulato si è spostato abbastanza)
     this.orbitWallMs += dtMs;
     if (this.showOrbits) {
@@ -774,6 +822,7 @@ export class SolarSystem {
     }
     const sun = this.nodes.get('sun')!;
     this.sunGlow.position.copy(sun.renderPos);
+    this.belts.setOrigin(origin);
     for (const node of this.nodes.values()) {
       if (node.ringMesh) {
         const mat = node.ringMesh.material as THREE.ShaderMaterial;
@@ -785,6 +834,45 @@ export class SolarSystem {
         (mat.uniforms.uSunPos.value as THREE.Vector3).copy(sun.renderPos);
       }
     }
+  }
+
+  private updateCometTail(node: BodyNode, helio: Vec3): void {
+    if (!node.tailGroup || !node.tailIon || !node.tailDust) return;
+    const sun = this.nodes.get('sun')!;
+    const dx = node.pos.x - sun.pos.x;
+    const dy = node.pos.y - sun.pos.y;
+    const dz = node.pos.z - sun.pos.z;
+    const dist = Math.hypot(dx, dy, dz);
+    if (!(dist > 1e-9)) {
+      node.tailGroup.visible = false;
+      return;
+    }
+    const rAU = len3(helio);
+    // Attività massima vicino al Sole, svanisce dolcemente tra 3 e 6 UA.
+    const fadeOut = 1 - THREE.MathUtils.smoothstep(rAU, 3, 6);
+    const activity = Math.min(1, Math.pow(1.6 / Math.max(rAU, 0.25), 1.25)) * fadeOut;
+    if (activity < 0.01) {
+      node.tailGroup.visible = false;
+      return;
+    }
+    const dir = new THREE.Vector3(dx / dist, dy / dist, dz / dist);
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    const baseLen = this.mode === 'real' ? 0.9 : 1.8;
+    const gain = this.mode === 'real' ? 10 : 13;
+    const ionLen = baseLen + activity * gain;
+    const dustLen = ionLen * 0.68;
+    const ionWidth = Math.max(ionLen * 0.045, node.radius * 0.5);
+    const dustWidth = Math.max(dustLen * 0.13, node.radius * 1.0);
+
+    node.tailIon.scale.set(ionWidth, ionLen, ionWidth);
+    node.tailIon.position.copy(dir).multiplyScalar(ionLen * 0.5);
+    node.tailIon.quaternion.copy(q);
+    node.tailDust.scale.set(dustWidth, dustLen, dustWidth);
+    node.tailDust.position.copy(dir).multiplyScalar(dustLen * 0.5);
+    node.tailDust.quaternion.copy(q);
+    (node.tailIon.material as THREE.MeshBasicMaterial).opacity = 0.08 + activity * 0.3;
+    (node.tailDust.material as THREE.MeshBasicMaterial).opacity = 0.04 + activity * 0.16;
+    node.tailGroup.visible = true;
   }
 
   private applySatellitePosition(
@@ -902,7 +990,12 @@ export class SolarSystem {
         Math.abs(t - node.orbitEpochMs) > refreshMs;
       if (!needs) continue;
 
-      const samples = def.kind === 'moon' ? MOON_ORBIT_SAMPLES : ORBIT_SAMPLES;
+      const samples =
+        def.kind === 'moon'
+          ? MOON_ORBIT_SAMPLES
+          : def.kind === 'asteroid' || def.kind === 'kuiper'
+            ? 96
+            : ORBIT_SAMPLES;
       const pts = sampleOrbitEqj(def, date, samples);
       const attr = node.orbitLine.geometry.getAttribute('position') as THREE.BufferAttribute;
       const n = Math.min(pts.length, attr.count);

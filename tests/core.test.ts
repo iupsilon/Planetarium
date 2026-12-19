@@ -5,12 +5,16 @@ import { BODIES, getBody } from '../src/core/bodies';
 import { SimClock } from '../src/core/clock';
 import {
   COMET_BY_ID,
+  cometHelioEqjAU,
   cometPeriodDays,
   cometState,
   jdToDate,
   sampleCometOrbitEqjAU,
 } from '../src/core/comets';
 import { nextLunarEclipse, nextSolarEclipse } from '../src/core/eclipses';
+import { ASTEROID_BELT, KUIPER_BELT, beltPositionEqjAU } from '../src/core/asteroids';
+import { timelineEventsInRange } from '../src/core/events';
+import { buildEphemerisFrame } from '../src/core/frame';
 import {
   SAT_BY_ID,
   makeSatelliteFrame,
@@ -46,10 +50,10 @@ import { rateToSlider, sliderToRate } from '../src/ui/ui';
 const D = (iso: string) => new Date(iso);
 
 describe('catalogo corpi e texture', () => {
-  it('ha 23 corpi con id unici e genitori validi', () => {
-    expect(BODIES.length).toBe(23);
+  it('ha 35 corpi con id unici e genitori validi', () => {
+    expect(BODIES.length).toBe(35);
     const ids = new Set(BODIES.map((b) => b.id));
-    expect(ids.size).toBe(23);
+    expect(ids.size).toBe(35);
     for (const b of BODIES) {
       if (b.kind === 'moon') {
         expect(b.parent).toBeTruthy();
@@ -263,6 +267,96 @@ describe('effemeridi', () => {
     expect(lunar.peak.toISOString()).toBe('2027-02-20T23:12:44.142Z');
   });
 
+  it('timeline eventi: eclissi e periheli ordinati nell\'intervallo', () => {
+    const start = D('2027-01-01T00:00:00Z');
+    const end = D('2028-01-01T00:00:00Z');
+    const events = timelineEventsInRange(start, end);
+    expect(events.length).toBeGreaterThan(4);
+    for (let i = 1; i < events.length; i++) {
+      expect(events[i].timeMs).toBeGreaterThanOrEqual(events[i - 1].timeMs);
+    }
+    for (const e of events) {
+      expect(e.timeMs).toBeGreaterThanOrEqual(start.getTime());
+      expect(e.timeMs).toBeLessThanOrEqual(end.getTime());
+      expect(e.label.length).toBeGreaterThan(3);
+    }
+    const kinds = new Set(events.map((e) => e.kind));
+    expect(kinds.has('solar')).toBe(true);
+    expect(kinds.has('lunar')).toBe(true);
+    expect(kinds.has('perihelion')).toBe(true);
+    expect(events.find((e) => e.kind === 'solar')?.focusId).toBe('earth');
+    expect(events.find((e) => e.kind === 'lunar')?.focusId).toBe('moon');
+    expect(events.find((e) => e.kind === 'perihelion')?.focusId).toMatch(/^comet-/);
+
+    // Nessun evento duplicato anche su intervalli lunghi (es. many periheli).
+    const longEvents = timelineEventsInRange(D('2027-01-01T00:00:00Z'), D('2047-01-01T00:00:00Z'), 1000);
+    const keys = longEvents.map((e) => `${e.kind}:${e.timeMs}:${e.label}`);
+    expect(new Set(keys).size, 'eventi duplicati').toBe(keys.length);
+    for (let i = 1; i < longEvents.length; i++) {
+      expect(longEvents[i].timeMs).toBeGreaterThan(longEvents[i - 1].timeMs);
+    }
+    expect(longEvents.filter((e) => e.kind === 'perihelion').length).toBeGreaterThan(4);
+    expect(timelineEventsInRange(D('2027-01-02T00:00:00Z'), D('2027-01-01T00:00:00Z')).length).toBe(0);
+  });
+
+  it('corpi minori nominati: catalogo kepleriano e posizioni eliocentriche valide', () => {
+    const date = D('2026-12-18T00:00:00Z');
+    for (const id of ['vesta', 'pallas', 'psyche', 'bennu', 'arrokoth', 'quaoar', 'orcus', 'varuna']) {
+      const def = getBody(id);
+      expect(def.approximate).toBe(true);
+      expect(def.model).toBe('kepler');
+      const r = len3(bodyHelioEqj(id, date));
+      expect(r, id).toBeGreaterThan(0.5);
+      expect(r, id).toBeLessThan(60);
+    }
+  });
+
+  it('frame condiviso: corpi, comete e satelliti coerenti con i moduli core', () => {
+    const date = D('2026-12-18T12:00:00Z');
+    const frame = buildEphemerisFrame(date);
+    expect(frame.timeMs).toBe(date.getTime());
+    expect(frame.helio.size).toBe(BODIES.length);
+    expect(frame.moonOffsets.size).toBe(9);
+    expect(frame.comets.size).toBe(COMET_BY_ID.size);
+    expect(frame.satellites.size).toBe(10);
+    for (const b of BODIES) expect(frame.helio.get(b.id), b.id).toBeDefined();
+    const encke = COMET_BY_ID.get('comet-2p')!;
+    const cf = frame.comets.get('comet-2p')!;
+    const cs = cometHelioEqjAU(encke, date);
+    expect(cf.x).toBeCloseTo(cs.x, 12);
+    expect(cf.y).toBeCloseTo(cs.y, 12);
+    expect(cf.z).toBeCloseTo(cs.z, 12);
+    const iss = SAT_BY_ID.get('sat-iss')!;
+    const st = satelliteStateEqj(iss, date)!;
+    const sf = frame.satellites.get('sat-iss')!;
+    expect(sf.mode).toBe('sgp4');
+    expect(sf.offsetEqjAU.x).toBeCloseTo(st.offsetEqjAU.x, 12);
+    expect(sf.altitudeKm).toBeCloseTo(st.altitudeKm, 9);
+    expect(sf.speedKmS).toBeCloseTo(st.speedKmS, 9);
+  });
+
+  it('fasce procedurali: particelle deterministiche e posizioni entro le fasce', () => {
+    expect(ASTEROID_BELT.length).toBeGreaterThan(1000);
+    expect(KUIPER_BELT.length).toBeGreaterThan(500);
+    const date = D('2026-12-18T00:00:00Z');
+    for (const p of [ASTEROID_BELT[0], ASTEROID_BELT[500], ASTEROID_BELT[1499]]) {
+      const pos = beltPositionEqjAU(p, date);
+      const r = len3(pos);
+      expect(r).toBeGreaterThan(2.1 * (1 - p.e));
+      expect(r).toBeLessThan(3.3 * (1 + p.e));
+    }
+    for (const p of [KUIPER_BELT[0], KUIPER_BELT[500], KUIPER_BELT[999]]) {
+      const pos = beltPositionEqjAU(p, date);
+      const r = len3(pos);
+      expect(r).toBeGreaterThan(30 * (1 - p.e));
+      expect(r).toBeLessThan(50 * (1 + p.e));
+    }
+    const out = { x: 0, y: 0, z: 0 };
+    const a = beltPositionEqjAU(ASTEROID_BELT[10], date, out);
+    expect(a).toBe(out);
+    expect(Number.isFinite(out.x)).toBe(true);
+  });
+
   it('pianeti nani: posizioni vicine ai vettori JPL Horizons (2024-01-01)', () => {
     // Vettori eclittici J2000 dal servizio Horizons (SSD/JPL), riga 2460310.5 TDB.
     const horizonsEcl: Record<string, [number, number, number]> = {
@@ -289,7 +383,7 @@ describe('effemeridi', () => {
     const mod = Math.atan2(Math.sin(gAfterSiderealDay - g0), Math.cos(gAfterSiderealDay - g0));
     expect(Math.abs(mod)).toBeLessThan(0.001);
     const snap = ephemerisSnapshot(D('2024-06-21T12:00:00Z'));
-    expect(snap.helio.size).toBe(23);
+    expect(snap.helio.size).toBe(35);
     expect(snap.moonOffsets.size).toBe(9);
     for (const b of BODIES) expect(snap.helio.get(b.id), b.id).toBeDefined();
     const jm = moonOffsetEqj(getBody('io'), D('2024-06-21T12:00:00Z'));

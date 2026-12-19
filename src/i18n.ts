@@ -17,6 +17,8 @@ export const it = {
   groupMoonsPrefix: 'Satelliti di',
   groupSatellites: 'Satelliti artificiali',
   groupComets: 'Comete',
+  groupAsteroids: 'Fascia asteroidi',
+  groupKuiper: 'Fascia di Kuiper',
 
   infoEarthDistance: 'Distanza dalla Terra',
   infoRadius: 'Raggio',
@@ -41,6 +43,7 @@ export const it = {
   optMoonLight: 'Luce lunare',
   optSatellites: 'Satelliti artificiali',
   optComets: 'Comete',
+  optMinorBelts: 'Fasce minori',
 
   tlPlay: 'Play',
   tlPause: 'Pausa',
@@ -58,6 +61,15 @@ export const it = {
   tlEvents: 'Eventi',
   tlNextSolarEclipse: '☀ Prossima eclissi solare',
   tlNextLunarEclipse: '🌙 Prossima eclissi lunare',
+  tlScrubTitle: 'Trascina per spostarti nel tempo; i marcatori saltano agli eventi',
+  tlPrevEvent: 'Evento precedente',
+  tlNextEvent: 'Evento successivo',
+  tlWindow: 'Finestra',
+  tlWindow1m: '±30 g',
+  tlWindow6m: '±6 mesi',
+  tlWindow1y: '±1 anno',
+  tlWindow5y: '±5 anni',
+  tlWindow20y: '±20 anni',
 
   backToSystem: 'Vista sistema',
   approxOrbit: 'Orbita approssimata',

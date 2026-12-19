@@ -3,7 +3,17 @@
 // Luna terrestre: GeoMoon (ELP2000). Lune di Giove: JupiterMoons.
 // Pianeti nani e lune minori: elementi kepleriani J2000 approssimati (dichiarato in UI).
 
-export type BodyKind = 'star' | 'planet' | 'dwarf' | 'moon' | 'satellite' | 'comet';
+import { MINOR_BODIES } from './minorBodies';
+
+export type BodyKind =
+  | 'star'
+  | 'planet'
+  | 'dwarf'
+  | 'moon'
+  | 'satellite'
+  | 'comet'
+  | 'asteroid'
+  | 'kuiper';
 export type EphemerisModel =
   | 'astronomy'
   | 'geo-moon'
@@ -366,6 +376,7 @@ export const BODIES: BodyDef[] = [
     },
     approximate: true,
   },
+  ...MINOR_BODIES,
 ];
 
 export const BODY_BY_ID: ReadonlyMap<string, BodyDef> = new Map(BODIES.map((b) => [b.id, b]));

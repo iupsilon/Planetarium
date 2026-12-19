@@ -146,13 +146,20 @@ Vedi domande in chat / `docs/01-INTERVISTA.md`.
 
 ## 11. Stato implementato (v1)
 
-Implementato e verificato con `tsc --noEmit`, `vitest run` (19 test) e build Vite:
+Implementato e verificato con `tsc --noEmit`, `vitest run` (26 test) e build Vite:
 
 - **Core**: `src/core/clock.ts` (SimClock, preset 1×…1 secolo/s, pausa, seek),
-  `bodies.ts` (23 corpi naturali: Sole, 8 pianeti, Luna, 8 lune principali, 5 nane;
-  elementi kepleriani approssimati marcati `≈` per lune minori e nane),
+  `bodies.ts` (35 corpi selezionabili: 23 naturali — Sole, 8 pianeti, Luna,
+  8 lune principali, 5 nane — + 12 oggetti minori; elementi kepleriani
+  approssimati marcati `≈` per lune minori, nane e oggetti minori),
+  `minorBodies.ts` (Vesta, Pallas, Hygiea, Juno, Eros, Psyche, Ida, Bennu,
+  Arrokoth, Quaoar, Orcus, Varuna), `asteroids.ts` (fasce procedurali),
   `satellites.ts` (10 satelliti artificiali con TLE reali e SGP4),
   `comets.ts` (8 comete con elementi JPL SBDB, orbite ellittiche/iperboliche),
+  `events.ts` (eclissi solari/lunari e periheli cometari per la timeline),
+  `frame.ts` + `workers/ephemeris.worker.ts` + `ephemerisClient.ts`
+  (effemeridi in Web Worker, fallback sincrono con cache),
+  `workers/events.worker.ts` (eventi timeline in Web Worker),
   `ephemeris.ts`
   (`astronomy-engine`: HelioVector, GeoMoon, JupiterMoons, illuminazione Luna/Terra,
   GMST, campionamento orbite), `scale.ts` (compressione `200·AU^0.55` e raggi
@@ -167,11 +174,13 @@ Implementato e verificato con `tsc --noEmit`, `vitest run` (19 test) e build Vit
   comprimibili e conteggio, ricerca testuale per nome/id/categoria/gruppo con
   conteggi e stato vuoto, scorciatoia `/`, navigazione `↑`/`↓`/`Home`/`End`,
   opzioni (orbite, etichette, scala reale, nuvole, luci notturne, luce lunare,
-  satelliti artificiali, comete, volo libero), scheda corpo,
-  timeline con data/ora UTC, slider velocità, preset time-lapse e pulsanti
+  satelliti artificiali, comete, fasce minori, volo libero), scheda corpo,
+  timeline con data/ora UTC, slider velocità, preset time-lapse, timeline
+  scrubbabile con marcatori di evento e pulsanti
   **Prossima eclissi solare/lunare** (salto al picco, pausa automatica, focus su
   Terra o Luna). Stato condivisibile via URL (`t`, `focus`, `mode`, `rate`,
-  `paused`, `orbits`, `labels`, `clouds`, `night`, `moon`, `sats`, `comets`, `fly`).
+  `paused`, `orbits`, `labels`, `clouds`, `night`, `moon`, `sats`, `comets`,
+  `belts`, `fly`).
 - **Lato notte terrestre**: le luci delle città vengono estratte dalla Black Marble
   con una maschera di luminanza; il fondo bluastro della texture viene rimosso,
   così la parte in ombra resta nera. Il riflesso lunare è solo speculare sugli
@@ -202,14 +211,53 @@ Implementato e verificato con `tsc --noEmit`, `vitest run` (19 test) e build Vit
   elementi medi TLE (orbite sempre fluide nel time-lapse). Orbite geocentriche
   locali alla Terra (visibili con Terra o satellite focalizzato). Senza rete
   l'app usa lo snapshot incluso; l'accuratezza cala lontano dall'epoca TLE.
-- **Prestazioni time-lapse**: un solo frame di rotazione EQD→EQJ condiviso da
-  tutti i satelliti; dettagli geodetici (quota/velocità) calcolati solo per il
-  satellite focalizzato; orbite satellitari ricalcolate una alla volta per frame
-  (round-robin, refresh 0,5 giorni simulati) e condivise come campionamento
-  SGP4/Keplero senza allocazioni di stato completo. Il fallback O(1) elimina il
-  costo del loop di risonanza deep-space di SGP4 (GOES-16: ~32 ms/chiamata a
-  100 anni dall'epoca, ~73.000 iterazioni; 72 campioni = oltre 2 s). Satelliti e
-  comete non calcolati quando non focalizzati e disattivati.
+- **Prestazioni time-lapse**: il frame effemeridi completo (posizioni di corpi,
+  comete e satelliti con quota/velocità) è calcolato nel Web Worker; il fallback
+  sincrono riusa il frame per la stessa data. Un solo frame di rotazione EQD→EQJ
+  condiviso da tutti i satelliti; orbite satellitari ricalcolate una alla volta
+  per frame (round-robin, refresh 0,5 giorni simulati) e condivise come
+  campionamento SGP4/Keplero senza allocazioni di stato completo. Il fallback
+  O(1) elimina il costo del loop di risonanza deep-space di SGP4 (GOES-16:
+  ~32 ms/chiamata a 100 anni dall'epoca, ~73.000 iterazioni; 72 campioni = oltre
+  2 s). Le orbite cometarie si ricalcolano solo se visibili e al cambio di data o
+  modalità; i toggle disattivano il rendering di satelliti, comete e fasce.
 - **Comete**: elementi orbitali eliocentrici JPL SBDB, propagazione kepleriana a
   due corpi (ellittica e iperbolica), orbite eliocentriche centrate sul Sole.
   Approssimazione senza perturbazioni planetarie. Voci marcate `≈`.
+
+### Timeline scrubbabile, oggetti minori, code e Web Worker
+
+- **Timeline scrubbabile**: riga dedicata tra la data/ora e il time-lapse con
+  pulsanti `⏮`/`⏭` (evento precedente/successivo, disabilitati senza eventi in
+  quella direzione), slider assoluto (1000 passi), marcatori di evento per
+  eclissi solari (cerchio), eclissi lunari (quadrato) e periheli cometari
+  (rombo), aggancio vicino ai marcatori e selettore `Finestra` (±30 giorni,
+  ±6 mesi, ±1 anno, ±5 anni, ±20 anni, con intervallo effettivo doppio).
+  Trascinando oltre il bordo la finestra scorre con la data; il trascinamento
+  mette in pausa e rimanda il ricalcolo dei marcatori al rilascio; il clic su un
+  marcatore salta al picco, mette in pausa, focalizza il corpo e riattiva
+  `Comete` se necessario. I marcatori hanno area cliccabile 24×24 px e roving
+  tabindex con frecce/Home/End; lo slider espone data corrente via
+  `aria-valuetext`. `events.ts` genera eventi unici e ordinati; il calcolo per
+  la finestra corrente gira in `events.worker.ts` (fuori dal main thread), con
+  fallback sincrono se il worker non è disponibile, e campionamento uniforme
+  se superano il tetto (400).
+- **Oggetti minori e fasce**: 12 corpi selezionabili in `minorBodies.ts`
+  (asteroidi principali e oggetti transnettuniani, elementi kepleriani
+  approssimati) e due nuvole procedurali deterministiche in `asteroids.ts`
+  (1500 particelle fascia principale 2,1–3,3 UA; 1000 particelle fascia di
+  Kuiper 30–50 UA). Trigonometria orbitale precalcolata per particella e giorno
+  giuliano calcolato una volta per frame (`beltPositionEqjAtJdAU`), posizione
+  aggiornata in un solo loop; `MinorBelts` salta il ricalcolo se il tempo e la
+  modalità non cambiano. Le orbite degli oggetti minori nominati compaiono solo
+  quando focalizzati per evitare confusione con le nuvole.
+- **Code delle comete**: due coni additivi (ione blu stretto e polveri calde più
+  larghi) orientati dal Sole verso la cometa, con lunghezza e opacità legate
+  all'attività; attenuazione morbida tra 3 e 6 UA e scomparsa sotto 0,01.
+- **Effemeridi in Web Worker**: `EphemerisClient` mantiene al massimo una
+  richiesta in volo, ripete l'ultima data finché il frame aggiornato non arriva e
+  usa un fallback sincrono con cache per data se il worker non parte.
+- **Layout responsive**: HUD con larghezza massima entro il viewport, sottotitolo
+  nascosto sotto 1100px, timeline compattata sotto 900px e 800px, crediti ridotti
+  e nascosti sotto 520px di altezza; nessuna sovrapposizione tra pannello,
+  HUD e timeline da 720×500 a 1440×757.
