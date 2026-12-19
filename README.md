@@ -140,3 +140,11 @@ the [documentation page](docs/index.html) for the full gallery.
 - `docs/01-INTERVISTA.md` — project questions and defaults.
 - `public/textures/` — 2k textures (Solar System Scope, CC BY 4.0) with offline
   procedural fallback.
+
+## License
+
+- **Code and documentation:** GNU Affero General Public License v3.0 only
+  (`AGPL-3.0-only`), see [`LICENSE`](LICENSE).
+- **Textures** in `public/textures/`: Solar System Scope, CC BY 4.0.
+- **Third-party dependencies:** their respective licenses (MIT for Three.js,
+  astronomy-engine and satellite.js).
