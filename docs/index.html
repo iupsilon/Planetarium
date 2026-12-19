@@ -1,0 +1,1198 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Planetarium: documentazione completa dell'esploratore 3D del Sistema Solare nel browser. Funzioni, avvio, controlli, parametri URL, lingue, architettura, accuratezza e galleria."
+    />
+    <meta name="color-scheme" content="dark" />
+    <title>Planetarium — Documentazione e galleria</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='5' fill='%23ffb347'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <a class="skip" href="#content">Vai al contenuto</a>
+
+    <header class="site-header" id="site-header">
+      <div class="wrap header-inner">
+        <a class="brand" href="#top" aria-label="Planetarium, torna su">
+          <svg class="brand-mark" viewBox="0 0 36 36" aria-hidden="true">
+            <defs>
+              <radialGradient id="sun-grad" cx="38%" cy="35%" r="70%">
+                <stop offset="0" stop-color="#fff4c9" />
+                <stop offset="0.38" stop-color="#ffbf5a" />
+                <stop offset="1" stop-color="#ff7a3d" />
+              </radialGradient>
+            </defs>
+            <ellipse
+              cx="18"
+              cy="18"
+              rx="16"
+              ry="6.5"
+              transform="rotate(-24 18 18)"
+              fill="none"
+              stroke="#6de3ff"
+              stroke-opacity="0.55"
+              stroke-width="1.3"
+            />
+            <circle cx="18" cy="18" r="7.5" fill="url(#sun-grad)" />
+            <circle cx="29.5" cy="11.5" r="2" fill="#9ec5ff" />
+          </svg>
+          <span>Planetarium</span>
+        </a>
+
+        <nav class="nav" aria-label="Sezioni della pagina">
+          <a href="#snapshot">Istantanee</a>
+          <a href="#features">Funzioni</a>
+          <a href="#quickstart">Avvio rapido</a>
+          <a href="#controls">Controlli</a>
+          <a href="#url">URL</a>
+          <a href="#languages">Lingue</a>
+          <a href="#accuracy">Accuratezza</a>
+          <a class="btn primary small" href="../" aria-label="Apri Planetarium">Apri l'app</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="content">
+      <!-- HERO -->
+      <section class="hero" id="top" aria-labelledby="hero-title">
+        <div class="wrap">
+          <div class="hero-copy">
+            <p class="eyebrow">
+              <span class="dot" aria-hidden="true"></span>
+              Documentazione · Planetarium v0.1
+            </p>
+            <h1 id="hero-title">
+              Il Sistema Solare,<br />
+              <span class="grad">in tempo reale.</span>
+            </h1>
+            <p class="lead">
+              Un esploratore 3D del Sistema Solare nel browser: effemeridi reali,
+              orbite, satelliti artificiali da TLE, comete con code, eclissi, un
+              pannello <strong>Dati orbitali</strong> e 15 lingue. Tutto gira lato
+              client, senza server, account né audio.
+            </p>
+            <div class="hero-actions">
+              <a class="btn primary" href="../">Apri Planetarium ↗</a>
+              <a class="btn" href="#quickstart">Come avviarlo</a>
+              <a class="btn" href="#snapshot">Guarda le istantanee</a>
+            </div>
+            <ul class="hero-badges" aria-label="Funzioni principali">
+              <li><strong>35</strong> corpi celesti</li>
+              <li><strong>10</strong> satelliti artificiali</li>
+              <li><strong>8</strong> comete</li>
+              <li><strong>15</strong> lingue</li>
+              <li><strong>WebGL2</strong> + Three.js</li>
+            </ul>
+          </div>
+
+          <figure class="hero-shot">
+            <a
+              href="screenshots/terra-sole-pianeti.jpg"
+              data-lightbox
+              aria-label="Ingrandisci l'istantanea di Terra, Sole e pianeti"
+            >
+              <img
+                src="screenshots/terra-sole-pianeti.jpg"
+                alt="Terra illuminata dal Sole con Luna, Urano, Saturno, Eris e il pannello Dati orbitali aperto"
+                width="2560"
+                height="1080"
+                fetchpriority="high"
+              />
+            </a>
+            <figcaption>
+              <span
+                ><strong>Terra, Sole e pianeti</strong> — 25 marzo 2027, 12:00
+                UTC. Pannello «Dati orbitali» aperto sulla Terra.</span
+              >
+              <span class="zoom-hint">Clic per ingrandire · 2560×1080</span>
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <!-- TOC -->
+      <nav class="wrap" aria-label="Indice">
+        <ul class="toc">
+          <li><a href="#snapshot">Istantanee</a></li>
+          <li><a href="#features">Funzioni</a></li>
+          <li><a href="#quickstart">Avvio rapido</a></li>
+          <li><a href="#controls">Controlli</a></li>
+          <li><a href="#url">Stato URL</a></li>
+          <li><a href="#languages">Lingue</a></li>
+          <li><a href="#architecture">Architettura</a></li>
+          <li><a href="#accuracy">Accuratezza</a></li>
+          <li><a href="#documentation">Documentazione</a></li>
+        </ul>
+      </nav>
+
+      <!-- SNAPSHOTS -->
+      <section class="section wrap" id="snapshot" aria-labelledby="snapshot-title">
+        <div class="section-head">
+          <p class="kicker">Istantanee</p>
+          <h2 id="snapshot-title">Immagini catturate dall'app in esecuzione</h2>
+          <p>
+            Nessun ritocco: ogni immagine è una cattura reale di Planetarium in
+            esecuzione (Chromium headless, renderer SwiftShader). Clicca una
+            scheda per aprire la versione a piena risoluzione.
+          </p>
+        </div>
+
+        <div class="shot-grid">
+          <figure class="shot wide">
+            <a
+              href="screenshots/terra-sole-pianeti.jpg"
+              data-lightbox
+              aria-label="Ingrandisci Terra, Sole e pianeti"
+            >
+              <img
+                src="screenshots/terra-sole-pianeti.jpg"
+                alt="Terra illuminata dal Sole con Luna, Urano, Saturno, Eris e il pannello Dati orbitali"
+                width="2560"
+                height="1080"
+                loading="lazy"
+              />
+            </a>
+            <figcaption>
+              <strong>Terra, Sole e pianeti</strong>
+              La Terra mostra il lato illuminato dal Sole con oceani, nuvole e
+              terminatore; a sinistra c'è la Luna, verso destra il Sole con
+              Saturno, Urano, Cerere ed Eris. Il pannello «Dati orbitali» aperto
+              elenca distanza dal Sole, tempo luce, distanza lunare, velocità
+              orbitale, periodo, rotazione, inclinazione assiale e gravità
+              superficiale.
+              <em>25 mar 2027 · 12:00 UTC · 2560×1080</em>
+            </figcaption>
+          </figure>
+
+          <figure class="shot">
+            <a
+              href="screenshots/terra-giorno-notte.jpg"
+              data-lightbox
+              aria-label="Ingrandisci Terra giorno e notte"
+            >
+              <img
+                src="screenshots/terra-giorno-notte.jpg"
+                alt="Terra con terminatore giorno-notte, luci notturne e pannello Dati orbitali durante un'eclissi solare"
+                width="1600"
+                height="900"
+                loading="lazy"
+              />
+            </a>
+            <figcaption>
+              <strong>Terra, terminatore e luci notturne</strong>
+              Focus sulla Terra durante l'eclissi solare totale del 2 agosto 2027:
+              shader giorno/notte, luci delle città da Black Marble, atmosfera e
+              pannello dati orbitali.
+              <em>2 ago 2027 · 10:06 UTC · 1600×900</em>
+            </figcaption>
+          </figure>
+
+          <figure class="shot">
+            <a
+              href="screenshots/saturno-anelli.jpg"
+              data-lightbox
+              aria-label="Ingrandisci Saturno e i suoi anelli"
+            >
+              <img
+                src="screenshots/saturno-anelli.jpg"
+                alt="Saturno con i suoi anelli, Divisione di Cassini, ombra del pianeta sugli anelli e pannello Dati orbitali"
+                width="1600"
+                height="900"
+                loading="lazy"
+              />
+            </a>
+            <figcaption>
+              <strong>Saturno e i suoi anelli</strong>
+              Anelli con texture radiale, Divisione di Cassini e ombra del
+              pianeta proiettata sugli anelli. A destra, la scheda completa dei
+              dati orbitali di Saturno.
+              <em>22 mar 2027 · 12:00 UTC · 1600×900</em>
+            </figcaption>
+          </figure>
+
+          <figure class="shot">
+            <a
+              href="screenshots/giove-lune.jpg"
+              data-lightbox
+              aria-label="Ingrandisci Giove e le lune galileiane"
+            >
+              <img
+                src="screenshots/giove-lune.jpg"
+                alt="Giove quasi pieno con le lune Ganimede ed Europa e il pannello Dati orbitali aperto"
+                width="1600"
+                height="900"
+                loading="lazy"
+              />
+            </a>
+            <figcaption>
+              <strong>Giove e le lune galileiane</strong>
+              Bande atmosferiche, fase quasi piena, Ganimede ed Europa visibili
+              vicino al pianeta e pannello Dati orbitali aperto.
+              <em>22 mar 2027 · 12:00 UTC · 1600×900</em>
+            </figcaption>
+          </figure>
+
+          <figure class="shot">
+            <a
+              href="screenshots/cometa-encke.jpg"
+              data-lightbox
+              aria-label="Ingrandisci cometa 2P/Encke"
+            >
+              <img
+                src="screenshots/cometa-encke.jpg"
+                alt="Cometa 2P/Encke con coda ionica e coda di polveri, gruppo Comete espanso e pannello Dati orbitali"
+                width="1600"
+                height="900"
+                loading="lazy"
+              />
+            </a>
+            <figcaption>
+              <strong>2P/Encke al perielio</strong>
+              Coda ionica blu e coda di polveri calda orientate lontano dal Sole,
+              gruppo Comete aperto nel pannello sinistro e dati orbitali della
+              cometa.
+              <em>9 feb 2027 · 12:00 UTC · 1600×900</em>
+            </figcaption>
+          </figure>
+
+          <figure class="shot">
+            <a
+              href="screenshots/sistema-solare.jpg"
+              data-lightbox
+              aria-label="Ingrandisci vista d'insieme del Sistema Solare"
+            >
+              <img
+                src="screenshots/sistema-solare.jpg"
+                alt="Vista d'insieme del Sistema Solare con orbite, fasce di asteroidi e Kuiper, etichette e pannello Dati orbitali"
+                width="1600"
+                height="900"
+                loading="lazy"
+              />
+            </a>
+            <figcaption>
+              <strong>Vista d'insieme del Sistema Solare</strong>
+              Orbite di pianeti e comete, fasce procedurali di asteroidi e Kuiper,
+              etichette dei corpi e pannello «Dati orbitali» del Sole. La scala
+              compressa mantiene leggibili distanze e raggi; il toggle
+              <em>Scala reale</em> passa alle proporzioni 1:1.
+              <em>22 mar 2027 · 12:00 UTC · 1600×900</em>
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <!-- FEATURES -->
+      <section class="section wrap" id="features" aria-labelledby="features-title">
+        <div class="section-head">
+          <p class="kicker">Funzioni</p>
+          <h2 id="features-title">Un planetario completo nel tuo browser</h2>
+          <p>
+            Dati astronomici reali, rendering WebGL2 e un'interfaccia sempre
+            accessibile senza modalità fullscreen. Stack: TypeScript, Vite,
+            Three.js, <code>astronomy-engine</code> e <code>satellite.js</code>.
+          </p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="card">
+            <span class="icon" aria-hidden="true">✦</span>
+            <h3>Effemeridi reali</h3>
+            <p>
+              Sole, pianeti, Luna, lune principali e Plutone da
+              <code>astronomy-engine</code> (VSOP87/ELP2000). Pianeti nani, lune
+              minori e corpi minori usano elementi kepleriani marcati
+              <code>≈</code>. Calcoli in un Web Worker con fallback sincrono.
+            </p>
+          </article>
+          <article class="card amber">
+            <span class="icon" aria-hidden="true">◐</span>
+            <h3>Terra cinematografica</h3>
+            <p>
+              Shader giorno/notte con luci delle città da Black Marble, nuvole,
+              riflessi oceanici, atmosfera, luce terrestre, luce lunare e ombre
+              delle eclissi. Texture 2k Solar System Scope con fallback
+              procedurale offline.
+            </p>
+          </article>
+          <article class="card">
+            <span class="icon" aria-hidden="true">☀</span>
+            <h3>Sistema completo</h3>
+            <p>
+              Sole, 8 pianeti, Luna, 8 lune principali, 5 pianeti nani, 12 corpi
+              minori, 10 satelliti artificiali, 8 comete, fasce procedurali di
+              asteroidi e Kuiper, anelli di Saturno e stelle di sfondo.
+            </p>
+          </article>
+          <article class="card violet">
+            <span class="icon" aria-hidden="true">◷</span>
+            <h3>Timeline ed eventi</h3>
+            <p>
+              Barra temporale scrubbabile, time-lapse da 1× fino a 1 secolo/s,
+              preset e marcatori per eclissi solari, eclissi lunari e periheli
+              delle comete. I pulsanti saltano alla prossima eclissi o all'evento
+              precedente/successivo.
+            </p>
+          </article>
+          <article class="card green">
+            <span class="icon" aria-hidden="true">▤</span>
+            <h3>Pannello Dati orbitali</h3>
+            <p>
+              Card in alto a destra, chiusa di default con due valori chiave.
+              Aperta mostra distanza dal Sole e dalla Terra, tempo luce, velocità
+              orbitale, diametro apparente, illuminazione, periodo, rotazione,
+              inclinazione assiale e gravità superficiale; per i satelliti quota,
+              età ed epoca TLE.
+            </p>
+          </article>
+          <article class="card">
+            <span class="icon" aria-hidden="true">◎</span>
+            <h3>Focus, ricerca e volo libero</h3>
+            <p>
+              Clicca un corpo o cerca per testo con navigazione da tastiera;
+              transizioni fluide, pan libero, sensibilità regolabili e volo
+              libero WASD con pointer lock e <kbd>Esc</kbd> per uscire.
+            </p>
+          </article>
+          <article class="card violet">
+            <span class="icon" aria-hidden="true">⌘</span>
+            <h3>Prestazioni e mobile</h3>
+            <p>
+              Loop on-demand, texture progressive con segnaposto iniziale, LOD,
+              orbite in batch, fasce incrementali e pannello mobile comprimibile.
+              Layout verificato anche sotto i 900px.
+            </p>
+          </article>
+          <article class="card amber">
+            <span class="icon" aria-hidden="true">⌁</span>
+            <h3>Stato condivisibile via URL</h3>
+            <p>
+              Data, focus, velocità, modalità scala reale, pausa e toggle sono
+              codificati nell'URL e ripristinati al caricamento. Qualsiasi vista
+              interessante si condivide con un link.
+            </p>
+          </article>
+          <article class="card green">
+            <span class="icon" aria-hidden="true">文</span>
+            <h3>15 lingue</h3>
+            <p>
+              Italiano di default, poi inglese, spagnolo, francese, tedesco,
+              portoghese, olandese, polacco, russo, cinese semplificato,
+              giapponese, coreano, arabo, svedese e turco. Formati
+              <code>Intl</code> e supporto RTL.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <!-- QUICK START -->
+      <section class="section wrap" id="quickstart" aria-labelledby="quickstart-title">
+        <div class="section-head">
+          <p class="kicker">Avvio rapido</p>
+          <h2 id="quickstart-title">Installazione e comandi</h2>
+          <p>
+            Richiede Node.js 20.19+ o 22.12+ e npm. Nessun database, nessuna API
+            key e nessun server applicativo: dopo la build, la cartella
+            <code>dist/</code> è un sito statico.
+          </p>
+        </div>
+
+        <div class="start-grid">
+          <div class="terminal" aria-label="Comandi di avvio">
+            <div class="terminal-bar" aria-hidden="true">
+              <i></i><i></i><i></i>
+              <span class="terminal-title">bash — planetarium</span>
+            </div>
+            <pre><code id="quickstart-code"><span class="cmt"># 1. installa le dipendenze</span>
+<span class="cmd">npm install</span>
+
+<span class="cmt"># 2. avvia il server di sviluppo (HMR)</span>
+<span class="cmd">npm run dev</span>
+
+<span class="cmt"># 3. apri nel browser</span>
+<span class="url">http://127.0.0.1:5173/</span>
+
+<span class="cmt"># documentazione locale</span>
+<span class="url">http://127.0.0.1:5173/docs/</span></code></pre>
+            <div class="terminal-foot">
+              <span>Build statica: <code>npm run build</code> → <code>dist/</code></span>
+              <button class="copy-btn" type="button" data-copy="quickstart-code">
+                Copia
+              </button>
+            </div>
+          </div>
+
+          <div class="steps">
+            <div class="step">
+              <span class="step-num">1</span>
+              <p>
+                <strong>Installa le dipendenze</strong>
+                Dalla cartella del progetto: <code>npm install</code>. Scarica
+                Three.js r187, astronomy-engine, satellite.js e gli strumenti di
+                sviluppo.
+              </p>
+            </div>
+            <div class="step">
+              <span class="step-num">2</span>
+              <p>
+                <strong>Avvia Vite</strong>
+                <code>npm run dev</code> serve l'app su
+                <code>http://127.0.0.1:5173/</code>; questa pagina si trova su
+                <code>/docs/</code>.
+              </p>
+            </div>
+            <div class="step">
+              <span class="step-num">3</span>
+              <p>
+                <strong>Build e anteprima</strong>
+                <code>npm run build</code> esegue <code>tsc --noEmit</code> e
+                genera <code>dist/</code>; <code>npm run preview</code> lo serve
+                su <code>http://127.0.0.1:4173/</code>.
+              </p>
+            </div>
+            <div class="step">
+              <span class="step-num">4</span>
+              <p>
+                <strong>Verifica</strong>
+                <code>npm test</code> esegue i test unitari Vitest;
+                <code>npm run test:e2e</code> esegue lo smoke test browser senza
+                dipendenze extra.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div class="two-col" style="margin-top: 16px">
+          <div class="panel">
+            <h3>Comandi disponibili</h3>
+            <div class="table-wrap" style="margin-top: 10px; background: transparent">
+              <table class="cmds">
+                <thead>
+                  <tr>
+                    <th scope="col">Comando</th>
+                    <th scope="col">Cosa fa</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><code>npm run dev</code></td>
+                    <td>Server Vite su <code>127.0.0.1:5173</code> con HMR.</td>
+                  </tr>
+                  <tr>
+                    <td><code>npm run build</code></td>
+                    <td>
+                      Type-check e build statica in <code>dist/</code>. I locale
+                      non italiani sono chunk dinamici.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><code>npm run preview</code></td>
+                    <td>
+                      Anteprima della build statica su <code>127.0.0.1:4173</code>.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><code>npm test</code></td>
+                    <td>
+                      Test unitari Vitest: effemeridi, orbite, comete, satelliti,
+                      metriche, clock, scala, ricerca, formatter e i18n.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><code>npm run test:e2e</code></td>
+                    <td>
+                      Smoke test browser: avvia Vite e Chromium headless via CDP.
+                      Copre UI, ricerca, focus, volo libero, satelliti, pannello
+                      dati, mobile, lingue e fallback texture offline.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div>
+            <div class="note">
+              <span aria-hidden="true">ℹ</span>
+              <span>
+                <strong>Requisiti e2e:</strong> Chromium installato come
+                <code>chromium</code>, oppure indica il binario con
+                <code>CHROMIUM=/percorso/chrome npm run test:e2e</code>. Le
+                istantanee sono state catturate con Chromium headless e
+                SwiftShader.
+              </span>
+            </div>
+            <div class="note amber">
+              <span aria-hidden="true">▲</span>
+              <span>
+                <strong>Build statica:</strong> Vite usa <code>base: './'</code>,
+                quindi <code>dist/</code> può essere servita da qualsiasi percorso
+                o host statico. Le texture in <code>public/textures/</code>
+                vengono copiate in <code>dist/textures/</code>.
+              </span>
+            </div>
+            <div class="panel" style="margin-top: 14px">
+              <h3>Requisiti di esecuzione</h3>
+              <ul class="list">
+                <li>Browser moderno con supporto WebGL2 e Web Worker.</li>
+                <li>
+                  Nessuna connessione richiesta: texture locali e fallback
+                  procedurale offline.
+                </li>
+                <li>Nessun backend, account, telemetria o audio.</li>
+                <li>Data/ora simulata limitata agli anni 0001–4000 UTC.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CONTROLS -->
+      <section class="section wrap" id="controls" aria-labelledby="controls-title">
+        <div class="section-head">
+          <p class="kicker">Controlli</p>
+          <h2 id="controls-title">Mouse, tastiera e timeline</h2>
+          <p>
+            HUD, pannello, timeline e piè di pagina restano visibili anche senza
+            fullscreen. Sotto i 700px il pannello sinistro diventa un cassetto
+            apribile dal pulsante «Corpi».
+          </p>
+        </div>
+
+        <div class="two-col">
+          <div class="panel">
+            <h3>Navigazione 3D</h3>
+            <table>
+              <tbody>
+                <tr><td>Orbita</td><td>Trascina con il tasto sinistro del mouse.</td></tr>
+                <tr>
+                  <td>Zoom</td>
+                  <td>Rotella del mouse; passo proporzionale alla distanza.</td>
+                </tr>
+                <tr>
+                  <td>Focus</td>
+                  <td>Clicca un corpo nella scena o una voce nella lista a sinistra.</td>
+                </tr>
+                <tr>
+                  <td>Pan libero</td>
+                  <td>
+                    Trascina con il tasto destro, oppure <kbd>Ctrl</kbd>/<kbd>Shift</kbd>
+                    + tasto sinistro.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Volo libero</td>
+                  <td>
+                    <kbd>F</kbd> lo attiva/disattiva; <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>
+                    o frecce per muoversi, <kbd>Q</kbd>/<kbd>E</kbd> giù/su,
+                    <kbd>Shift</kbd> per accelerare, rotella avanti/indietro.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Pointer lock</td>
+                  <td>
+                    <kbd>P</kbd> blocca il mouse per guardarsi intorno;
+                    <kbd>Esc</kbd> esce dal volo libero.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Vista sistema</td>
+                  <td>Pulsante «Vista sistema» nel pannello.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="panel">
+            <h3>Lista, ricerca e tempo</h3>
+            <table>
+              <tbody>
+                <tr>
+                  <td>Ricerca</td>
+                  <td>
+                    <kbd>/</kbd> porta il cursore nel campo; filtra per nome, id,
+                    categoria e gruppo (es. <code>lune giove</code>,
+                    <code>satelliti</code>).
+                  </td>
+                </tr>
+                <tr>
+                  <td>Risultati</td>
+                  <td>
+                    <kbd>Invio</kbd> o <kbd>↓</kbd> apre il primo risultato;
+                    <kbd>Esc</kbd> pulisce.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Lista corpi</td>
+                  <td>
+                    <kbd>↑</kbd> <kbd>↓</kbd> <kbd>Home</kbd> <kbd>End</kbd>
+                    spostano il focus tra le voci visibili; gruppi comprimibili
+                    con conteggio.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Pausa</td>
+                  <td><kbd>Spazio</kbd> mette in pausa o riprende.</td>
+                </tr>
+                <tr>
+                  <td>Timeline</td>
+                  <td>
+                    Trascina la barra per spostarti nel tempo (mette in pausa);
+                    oltre il bordo, la finestra scorre con la data.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Eventi</td>
+                  <td>
+                    Clicca un marcatore per saltare all'evento;
+                    <kbd>⏮</kbd>/<kbd>⏭</kbd> vanno all'evento precedente o
+                    successivo; «Finestra» sceglie ±30 g, ±6 mesi, ±1 anno,
+                    ±5 anni o ±20 anni.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Eclissi</td>
+                  <td>
+                    «☀ Prossima eclissi solare» e «🌙 Prossima eclissi lunare»
+                    saltano al picco, mettono in pausa e focalizzano Terra o Luna.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Scorciatoie</td>
+                  <td>
+                    <kbd>O</kbd> orbite, <kbd>L</kbd> etichette, <kbd>F</kbd> volo
+                    libero, <kbd>/</kbd> ricerca, <kbd>Spazio</kbd> pausa.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- URL -->
+      <section class="section wrap" id="url" aria-labelledby="url-title">
+        <div class="section-head">
+          <p class="kicker">Stato condivisibile</p>
+          <h2 id="url-title">Link diretti a date e corpi</h2>
+          <p>
+            I parametri URL vengono letti all'avvio e riscritti con
+            <code>history.replaceState</code> quando cambi vista, data o
+            impostazioni. Sono utili per condividere una scena o aprire l'app su
+            un evento specifico.
+          </p>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Parametro</th>
+                <th scope="col">Valori</th>
+                <th scope="col">Effetto</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>t</code></td>
+                <td>data ISO UTC</td>
+                <td>
+                  <strong>Data/ora della simulazione</strong>, es.
+                  <code>2024-06-21T12:00:00Z</code>; limitata agli anni 0001–4000
+                  UTC.
+                </td>
+              </tr>
+              <tr>
+                <td><code>focus</code></td>
+                <td>id corpo, satellite o cometa</td>
+                <td>
+                  <strong>Corpo focalizzato all'avvio</strong>, es.
+                  <code>earth</code>, <code>saturn</code>, <code>sat-iss</code>,
+                  <code>comet-2p</code>.
+                </td>
+              </tr>
+              <tr>
+                <td><code>mode</code></td>
+                <td><code>real</code></td>
+                <td>
+                  Attiva la <strong>scala reale 1:1</strong> (100 unità = 1 UA);
+                  omesso = scala compressa.
+                </td>
+              </tr>
+              <tr>
+                <td><code>rate</code></td>
+                <td>numero ≥ 1</td>
+                <td>
+                  <strong>Velocità del tempo</strong> in secondi simulati per
+                  secondo, es. <code>86400</code> = 1 giorno/s.
+                </td>
+              </tr>
+              <tr>
+                <td><code>paused</code></td>
+                <td><code>1</code></td>
+                <td>Parte <strong>in pausa</strong>.</td>
+              </tr>
+              <tr>
+                <td>
+                  <code>orbits</code>, <code>labels</code>, <code>clouds</code>,
+                  <code>night</code>, <code>moon</code>, <code>sats</code>,
+                  <code>comets</code>, <code>belts</code>
+                </td>
+                <td><code>0</code></td>
+                <td>
+                  <strong>Disattiva</strong> il toggle corrispondente: orbite,
+                  etichette, nuvole terrestri, luci notturne, luce lunare,
+                  satelliti artificiali, comete, fasce minori.
+                </td>
+              </tr>
+              <tr>
+                <td><code>fly</code></td>
+                <td><code>1</code></td>
+                <td>Parte in <strong>volo libero</strong> (WASD).</td>
+              </tr>
+              <tr>
+                <td><code>lang</code></td>
+                <td>codice locale</td>
+                <td>
+                  <strong>Lingua iniziale</strong>, es. <code>en</code>,
+                  <code>ar</code>, <code>zh-Hans</code>; ha priorità su
+                  <code>localStorage</code>.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="note" style="margin-top: 16px">
+          <span aria-hidden="true">↗</span>
+          <span>
+            <strong>Esempi:</strong>
+            <a href="../?focus=saturn&amp;t=2024-06-21T12:00:00Z&amp;rate=86400"
+              >Saturno il 21 giugno 2024 con time-lapse a 1 giorno/s</a
+            >,
+            <a href="../?focus=earth&amp;t=2027-08-02T10:06:00Z&amp;paused=1"
+              >Terra durante l'eclissi del 2 agosto 2027</a
+            >,
+            <a href="../?focus=sat-iss&amp;t=2026-12-18T12:00:00Z&amp;paused=1"
+              >ISS con TLE reali</a
+            >,
+            <a href="../?focus=comet-2p&amp;t=2027-02-09T12:00:00Z&amp;paused=1"
+              >cometa 2P/Encke al perielio</a
+            >, <a href="../?lang=en">interfaccia inglese</a>,
+            <a href="../?lang=ar">interfaccia araba (RTL)</a>.
+          </span>
+        </div>
+      </section>
+
+      <!-- LANGUAGES -->
+      <section class="section wrap" id="languages" aria-labelledby="languages-title">
+        <div class="section-head">
+          <p class="kicker">Internazionalizzazione</p>
+          <h2 id="languages-title">15 lingue, italiano di default</h2>
+          <p>
+            Il selettore è in alto nel pannello sinistro, con nomi nativi. La
+            scelta viene salvata in <code>localStorage</code> (chiave
+            <code>planetarium.locale</code>), rispecchiata in <code>?lang=</code>,
+            <code>&lt;html lang&gt;</code> e <code>dir</code>; cambiare lingua
+            ricarica la pagina per aggiornare tutta l'interfaccia. I locale non
+            italiani vengono caricati come chunk dinamici.
+          </p>
+        </div>
+
+        <div class="tag-row" aria-label="Locale supportati">
+          <span class="tag"><code>it</code> Italiano</span>
+          <span class="tag"><code>en</code> English</span>
+          <span class="tag"><code>es</code> Español</span>
+          <span class="tag"><code>fr</code> Français</span>
+          <span class="tag"><code>de</code> Deutsch</span>
+          <span class="tag"><code>pt</code> Português</span>
+          <span class="tag"><code>nl</code> Nederlands</span>
+          <span class="tag"><code>pl</code> Polski</span>
+          <span class="tag"><code>ru</code> Русский</span>
+          <span class="tag"><code>zh-Hans</code> 简体中文</span>
+          <span class="tag"><code>ja</code> 日本語</span>
+          <span class="tag"><code>ko</code> 한국어</span>
+          <span class="tag"><code>ar</code> العربية (RTL)</span>
+          <span class="tag"><code>sv</code> Svenska</span>
+          <span class="tag"><code>tr</code> Türkçe</span>
+        </div>
+
+        <div class="note" style="margin-top: 18px">
+          <span aria-hidden="true">文</span>
+          <span>
+            <strong>Cosa è localizzato:</strong> etichette UI, nomi comuni dei 35
+            corpi, descrizioni di corpi, 10 satelliti e 8 comete, eventi della
+            timeline, unità e formati di numeri/date con <code>Intl</code>,
+            plurali e stringhe dinamiche. I nomi propri (pianeti, comete,
+            satelliti) restano invariati. Per l'arabo, <code>dir="rtl"</code>
+            attiva anche gli adattamenti RTL per pannello e pannello dati.
+          </span>
+        </div>
+      </section>
+
+      <!-- ARCHITECTURE -->
+      <section class="section wrap" id="architecture" aria-labelledby="architecture-title">
+        <div class="section-head">
+          <p class="kicker">Architettura</p>
+          <h2 id="architecture-title">Come è organizzato il progetto</h2>
+          <p>
+            Moduli piccoli separati per dominio: nucleo astronomico,
+            scena/rendering, UI, worker, i18n e test. Dopo il refactor, nessun
+            file sorgente supera 1.000 righe.
+          </p>
+        </div>
+
+        <div class="two-col">
+          <div class="panel">
+            <h3>Struttura dei file</h3>
+            <pre class="tree"><code>src/
+  main.ts                 <span class="c"># bootstrap, stato, loop on-demand</span>
+  format.ts               <span class="c"># formattazione localizzata distanze/periodi</span>
+  i18n.ts, i18n/base.ts   <span class="c"># loader locale, formatter Intl</span>
+  locales/                <span class="c"># 14 locale dinamici + base italiana</span>
+  core/
+    bodies.ts, minorBodies.ts, satellites.ts, comets.ts
+    ephemeris.ts, ephemerisClient.ts, frame.ts
+    eclipses.ts, events.ts, astroMetrics.ts, scale.ts, clock.ts
+  scene/
+    solarSystem.ts        <span class="c"># orchestrazione della scena</span>
+    camera.ts             <span class="c"># orbita, focus, volo libero</span>
+    materials.ts, shaders.ts, textures.ts
+    environment.ts, types.ts
+    orbitBatch.ts, minorBelts.ts, satelliteModels.ts
+  ui/
+    ui.ts, hud.ts, timeline.ts, dataPanel.ts
+  workers/
+    ephemeris.worker.ts, events.worker.ts
+public/
+  textures/               <span class="c"># texture 2k + fallback procedurale</span>
+docs/
+  index.html, style.css, site.js
+  screenshots/            <span class="c"># istantanee dell'app</span>
+  <span class="c">00-PIANO.md, 01-INTERVISTA.md</span>
+tests/
+  core.test.ts, i18n.test.ts, e2e-smoke.mjs</code></pre>
+          </div>
+
+          <div class="panel">
+            <h3>Scelte tecniche chiave</h3>
+            <div class="table-wrap" style="margin-top: 10px; background: transparent">
+              <table>
+                <tbody>
+                  <tr>
+                    <td><strong>Rendering</strong></td>
+                    <td>
+                      Three.js r187, WebGL2 con depth buffer logaritmico, bloom
+                      luminoso e shader personalizzati per Terra, Luna, atmosfere,
+                      anelli e comete.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><strong>Assi della scena</strong></td>
+                    <td>
+                      <code>eqjToScene(v) = { x, y: v.z, z: -v.y }</code>:
+                      coordinate equatoriali J2000 convertite in una scena Y-up.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><strong>Origine galleggiante</strong></td>
+                    <td>
+                      La camera lavora vicino all'origine; i corpi sono posizionati
+                      relativamente al focus per ridurre il degrado della
+                      precisione.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><strong>Scala</strong></td>
+                    <td>
+                      Compressa per leggibilità: raggio orbitale
+                      <code>200·AU^0.55</code>, raggio dei corpi
+                      <code>0.28·km^0.3</code>. Modalità reale: 100 unità per UA.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><strong>Web Worker</strong></td>
+                    <td>
+                      Frame effemeridi in <code>ephemeris.worker.ts</code>; eventi
+                      timeline in <code>events.worker.ts</code>; fallback sincrono
+                      con cache per data se un worker non parte.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><strong>Texture</strong></td>
+                    <td>
+                      Segnaposto 2×2 al primo frame, caricamento progressivo di una
+                      texture per frame, fallback procedurale se un'immagine non è
+                      disponibile.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><strong>Loop</strong></td>
+                    <td>
+                      rAF on-demand: gira solo mentre il clock è attivo, la camera
+                      si muove o c'è lavoro in sospeso; in pausa l'uso CPU scende a
+                      zero.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ACCURACY -->
+      <section class="section wrap" id="accuracy" aria-labelledby="accuracy-title">
+        <div class="section-head">
+          <p class="kicker">Accuratezza e limiti</p>
+          <h2 id="accuracy-title">Cosa è reale e cosa è approssimato</h2>
+          <p>
+            Planetarium distingue i corpi con orbite approssimate nell'interfaccia
+            usando il badge <code>≈</code>. Le posizioni sono calcolate dalla data
+            UTC; dimensioni e distanze nella scena sono compresse salvo quando è
+            attiva la scala reale.
+          </p>
+        </div>
+
+        <div class="two-col">
+          <div class="panel">
+            <h3>Modelli e fonti</h3>
+            <table>
+              <tbody>
+                <tr>
+                  <td>Sole, pianeti, Luna, lune principali, Plutone</td>
+                  <td>
+                    <code>astronomy-engine</code> 2.1.19 (VSOP87/ELP2000),
+                    posizioni e fasi reali.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Pianeti nani e lune minori</td>
+                  <td>
+                    Elementi kepleriani approssimati, marcati <code>≈</code>; test
+                    di confronto con vettori JPL Horizons per i pianeti nani.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Corpi minori</td>
+                  <td>
+                    Vesta, Pallas, Hygiea, Juno, Eros, Psyche, Ida, Bennu,
+                    Arrokoth, Quaoar, Orcus, Varuna: elementi kepleriani J2000
+                    approssimati.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Satelliti artificiali</td>
+                  <td>
+                    TLE reali (snapshot CelesTrak 2026-12-18) con SGP4 entro
+                    ±30 giorni dall'epoca; oltre, fallback kepleriano O(1) dagli
+                    elementi medi TLE, mostrato nella scheda info.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Comete</td>
+                  <td>
+                    Elementi orbitali JPL SBDB, propagazione kepleriana a due corpi
+                    (ellittica e iperbolica), senza perturbazioni planetarie;
+                    marcate <code>≈</code>.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Fasce</td>
+                  <td>
+                    1.500 particelle per la fascia principale (2,1–3,3 UA) e 1.000
+                    per la fascia di Kuiper (30–50 UA), deterministiche.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Eclissi ed eventi</td>
+                  <td>
+                    Ricerca con <code>astronomy-engine</code>; il picco è
+                    l'istante migliore per osservare l'allineamento
+                    Sole–Terra–Luna.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="panel">
+            <h3>Limiti noti</h3>
+            <table>
+              <tbody>
+                <tr>
+                  <td><strong>Date</strong></td>
+                  <td>
+                    Simulazione limitata agli anni 0001–4000 UTC; input e seek
+                    vengono limitati.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Scala</strong></td>
+                  <td>
+                    Nella scala compressa raggi e distanze non sono in proporzione
+                    reale; direzioni e fasi sì. La modalità reale rende i pianeti
+                    molto piccoli.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Satelliti</strong></td>
+                  <td>
+                    SGP4 è accurato vicino all'epoca TLE; dopo 30 giorni l'app
+                    passa al modello kepleriano e l'accuratezza diminuisce.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Comete e corpi minori</strong></td>
+                  <td>
+                    Modello a due corpi senza perturbazioni; per le comete la coda
+                    è un rendering visivo guidato dall'attività, non una
+                    previsione fotometrica.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Texture</strong></td>
+                  <td>
+                    Set 2k Solar System Scope (CC BY 4.0). Se le texture non si
+                    caricano, subentra il fallback procedurale offline.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>KTX2/Basis</strong></td>
+                  <td>
+                    Supporto opzionale non attivo in questa versione: mancano
+                    encoder (<code>toktx</code>/<code>basisu</code>/<code>ktx2</code>)
+                    e asset <code>.ktx2</code>.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Audio</strong></td>
+                  <td>Nessun audio o musica, per scelta.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="callout">
+          <h3>Trasparenza nell'interfaccia</h3>
+          <p>
+            I corpi con orbite approssimate mostrano il badge <code>≈</code>; il
+            pannello dati distingue le metriche reali da quelle derivate. Comete e
+            satelliti indicano il modello di propagazione usato (SGP4 entro 30
+            giorni dall'epoca TLE, poi Kepler).
+          </p>
+        </div>
+      </section>
+
+      <!-- DOCUMENTATION -->
+      <section
+        class="section wrap"
+        id="documentation"
+        aria-labelledby="documentation-title"
+      >
+        <div class="section-head">
+          <p class="kicker">Documentazione</p>
+          <h2 id="documentation-title">Altri documenti del progetto</h2>
+          <p>
+            Questa pagina riassume l'intero progetto. Per dettagli storici e
+            scelte implementative, consulta i documenti nel repository.
+          </p>
+        </div>
+
+        <div class="feature-grid">
+          <a class="card doc-card" href="../README.md">
+            <h3>README.md</h3>
+            <p>
+              Panoramica, avvio rapido, controlli, stato URL, accuratezza e
+              galleria di istantanee.
+            </p>
+            <p><code>README.md ↗</code></p>
+          </a>
+          <a class="card doc-card" href="00-PIANO.md">
+            <h3>Piano tecnico</h3>
+            <p>
+              Stack, architettura, effemeridi, rendering, camera, milestone e stato
+              implementativo.
+            </p>
+            <p><code>docs/00-PIANO.md ↗</code></p>
+          </a>
+          <a class="card doc-card" href="01-INTERVISTA.md">
+            <h3>Intervista e default</h3>
+            <p>
+              Domande di progetto, alternative scartate e scelte di default.
+            </p>
+            <p><code>docs/01-INTERVISTA.md ↗</code></p>
+          </a>
+        </div>
+
+        <div class="panel" style="margin-top: 16px">
+          <h3>Licenze e crediti</h3>
+          <ul class="list">
+            <li>
+              <strong>Texture:</strong> Solar System Scope (CC BY 4.0), set 2k in
+              <code>public/textures/</code>.
+            </li>
+            <li><strong>Effemeridi:</strong> astronomy-engine (MIT).</li>
+            <li>
+              <strong>Propagazione TLE:</strong> satellite.js (MIT); TLE da
+              CelesTrak.
+            </li>
+            <li>
+              <strong>Rendering:</strong> Three.js (MIT); build e sviluppo con
+              Vite e TypeScript.
+            </li>
+            <li><strong>Dati astronomici:</strong> NASA/JPL, JPL SBDB.</li>
+            <li>
+              <strong>Privacy:</strong> tutto gira nel browser; nessun dato lascia
+              il dispositivo.
+            </li>
+          </ul>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-inner">
+        <p>
+          <strong>Planetarium</strong> — esploratore 3D del Sistema Solare nel tuo
+          browser. Texture: Solar System Scope (CC BY 4.0) · Effemeridi:
+          astronomy-engine (MIT) · Satellite.js (MIT) · Three.js (MIT) · Dati
+          NASA/JPL. Tutto gira sul tuo dispositivo; nessun dato esce dal browser.
+        </p>
+        <div class="footer-links">
+          <a href="../">Apri l'app</a>
+          <a href="#top">Torna su ↑</a>
+        </div>
+      </div>
+    </footer>
+
+    <dialog class="lightbox" id="lightbox" aria-label="Immagine ingrandita">
+      <div class="lightbox-inner">
+        <button
+          class="lightbox-close"
+          type="button"
+          aria-label="Chiudi immagine"
+          data-close
+        >
+          ×
+        </button>
+        <img id="lightbox-img" src="" alt="" />
+        <div class="lightbox-bar">
+          <span id="lightbox-caption">Istantanea</span>
+          <a id="lightbox-link" href="#" target="_blank" rel="noopener"
+            >Apri file originale ↗</a
+          >
+        </div>
+      </div>
+    </dialog>
+
+    <script src="site.js" defer></script>
+  </body>
+</html>

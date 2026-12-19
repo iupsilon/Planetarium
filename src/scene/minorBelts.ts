@@ -16,10 +16,14 @@ interface BeltCloud {
   rMin: number;
   rMax: number;
   lastJd: number;
+  pendingJd: number;
+  pendingIndex: number;
+  pendingActive: boolean;
 }
 
 const JD_J2000 = 2451545.0;
 const PIXEL_STEP = 0.5;
+const WRITE_BUDGET_MS = 2;
 
 function buildCloud(particles: BeltParticle[], colorBoost: number, size: number): BeltCloud {
   const positions = new Float32Array(particles.length * 3);
@@ -52,6 +56,9 @@ function buildCloud(particles: BeltParticle[], colorBoost: number, size: number)
     rMin: 0,
     rMax: 0,
     lastJd: Number.NaN,
+    pendingJd: Number.NaN,
+    pendingIndex: 0,
+    pendingActive: false,
   };
 }
 
@@ -77,13 +84,31 @@ export class MinorBelts {
   setVisible(on: boolean): void {
     this.visible = on;
     this.group.visible = on;
+    if (!on) {
+      this.asteroid.pendingActive = false;
+      this.kuiper.pendingActive = false;
+    }
   }
 
   setMode(mode: ScaleMode): void {
     if (this.mode === mode) return;
     this.mode = mode;
+    for (const cloud of [this.asteroid, this.kuiper]) {
+      cloud.pendingActive = false;
+      cloud.pendingJd = Number.NaN;
+      cloud.pendingIndex = 0;
+      cloud.lastJd = Number.NaN;
+    }
     this.prepareCloud(this.asteroid, mode);
     this.prepareCloud(this.kuiper, mode);
+  }
+
+  /** True se resta una coda di posizioni da scrivere nei frame successivi. */
+  hasPendingWork(): boolean {
+    return (
+      this.visible &&
+      (this.asteroid.pendingActive || this.kuiper.pendingActive)
+    );
   }
 
   /**
@@ -98,9 +123,36 @@ export class MinorBelts {
       asteroid: this.screenStepWorld(camera, viewHeight, this.asteroid),
       kuiper: this.screenStepWorld(camera, viewHeight, this.kuiper),
     };
-    this.writeCloudIfDue(this.asteroid, jd, force, threshold.asteroid);
-    this.writeCloudIfDue(this.kuiper, jd, force, threshold.kuiper);
+    this.scheduleCloud(this.asteroid, jd, force, threshold.asteroid);
+    this.scheduleCloud(this.kuiper, jd, force, threshold.kuiper);
+    const active = [this.asteroid, this.kuiper].filter((c) => c.pendingActive);
+    if (active.length > 0) {
+      const share = WRITE_BUDGET_MS / active.length;
+      for (const cloud of active) {
+        this.writeCloudSlice(cloud, performance.now() + share);
+      }
+    }
     this.renderedMode = this.mode;
+  }
+
+  /** Avvia un aggiornamento incrementale se lo spostamento supera la soglia. */
+  private scheduleCloud(
+    cloud: BeltCloud,
+    jd: number,
+    force: boolean,
+    threshold: number,
+  ): void {
+    if (cloud.pendingActive) return;
+    if (
+      !force &&
+      Number.isFinite(cloud.lastJd) &&
+      Math.abs(jd - cloud.lastJd) * cloud.maxSpeed < threshold
+    ) {
+      return;
+    }
+    cloud.pendingJd = jd;
+    cloud.pendingIndex = 0;
+    cloud.pendingActive = true;
   }
 
   setOrigin(origin: { x: number; y: number; z: number }): void {
@@ -170,23 +222,18 @@ export class MinorBelts {
     return Number.isFinite(min2) ? Math.sqrt(min2) : cloud.rMax;
   }
 
-  private writeCloudIfDue(cloud: BeltCloud, jd: number, force: boolean, threshold: number): void {
-    if (
-      !force &&
-      Number.isFinite(cloud.lastJd) &&
-      Math.abs(jd - cloud.lastJd) * cloud.maxSpeed < threshold
-    ) {
-      return;
-    }
-    cloud.lastJd = jd;
-    this.writeCloud(cloud, jd);
-  }
-
-  private writeCloud(cloud: BeltCloud, jd: number): void {
+  /**
+   * Scrive una quota di particelle entro il budget; restituisce true quando
+   * l'aggiornamento del cloud e' completo e il buffer e' stato marcato.
+   */
+  private writeCloudSlice(cloud: BeltCloud, deadline: number): boolean {
     const arr = cloud.positions;
     const mode = this.mode;
     const particles = cloud.particles;
-    for (let i = 0; i < particles.length; i++) {
+    const jd = cloud.pendingJd;
+    let i = cloud.pendingIndex;
+    for (; i < particles.length; i++) {
+      if ((i & 255) === 255 && performance.now() >= deadline) break;
       const p = particles[i];
       const M = p.m0Rad + p.nRadDay * (jd - JD_J2000);
       let E = M + p.e * Math.sin(M) + 0.5 * p.e * p.e * Math.sin(2 * M);
@@ -214,6 +261,11 @@ export class MinorBelts {
       arr[i * 3 + 1] = ez * k;
       arr[i * 3 + 2] = -ey * k;
     }
+    cloud.pendingIndex = i;
+    if (i < particles.length) return false;
+    cloud.pendingActive = false;
+    cloud.lastJd = jd;
     cloud.points.geometry.getAttribute('position').needsUpdate = true;
+    return true;
   }
 }

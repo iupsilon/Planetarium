@@ -11,15 +11,54 @@ import {
 import { nextLunarEclipse, nextSolarEclipse, type EclipseKind } from './core/eclipses';
 import { EphemerisClient } from './core/ephemerisClient';
 import type { TimelineEvent } from './core/events';
-import { len3, orbitalPeriodDays, sub3 } from './core/ephemeris';
+import { len3, moonOffsetEqj, orbitalPeriodDays, sub3 } from './core/ephemeris';
+import {
+  angularDiameterDeg,
+  bodyOrbitalSpeedKmS,
+  illuminationFraction,
+  lightTimeFromSunSec,
+  orbitalSpeedKmS,
+  SURFACE_GRAVITY,
+} from './core/astroMetrics';
 import { SAT_BY_ID, satellitePeriodMin } from './core/satellites';
 import { AU_KM } from './core/scale';
 import { DESCRIPTIONS } from './core/descriptions';
-import { t } from './i18n';
+import {
+  bodyName,
+  description,
+  formatDateDay,
+  formatDateEvent,
+  formatInt,
+  formatNumber,
+  formatValue,
+  getLocale,
+  initI18n,
+  LOCALE_STORAGE_KEY,
+  setLocale,
+  t,
+  tf,
+  type LocaleCode,
+} from './i18n';
+import {
+  fmtAngle,
+  fmtDistance,
+  fmtDistanceAU,
+  fmtLightTime,
+  fmtPeriod,
+  fmtPeriodYearsDays,
+  fmtRotation,
+} from './format';
 import { SolarSystem } from './scene/solarSystem';
 import { CameraController } from './scene/camera';
 import { createPlaceholderTextureSet, loadTextures, type TextureRequest } from './scene/textures';
-import { Ui, type InfoRow, type LabelItem, type ToggleKey, type UiState } from './ui/ui';
+import {
+  Ui,
+  type DataMetric,
+  type InfoRow,
+  type LabelItem,
+  type ToggleKey,
+  type UiState,
+} from './ui/ui';
 
 const isKnownTarget = (id: string): boolean =>
   BODY_BY_ID.has(id) || SAT_BY_ID.has(id) || COMET_BY_ID.has(id);
@@ -42,12 +81,11 @@ const PREVIEW_TEXTURE_COLORS: Record<string, string> = {
   '2k_haumea_fictional.jpg': '#b8c7c7',
 };
 
-const fmtNum = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 });
-const fmtInt = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 0 });
-
 async function main(): Promise<void> {
+  await initI18n();
   const canvas = document.getElementById('scene') as HTMLCanvasElement;
   const loadingEl = document.getElementById('loading')!;
+  loadingEl.textContent = t('loadingEphemeris');
   const params = new URLSearchParams(location.search);
 
   const requestedFocus = params.get('focus');
@@ -152,7 +190,7 @@ async function main(): Promise<void> {
     import.meta.env.BASE_URL,
     requests,
     (done, total) => {
-      loadingEl.textContent = `Caricamento texture ${done}/${total}…`;
+      loadingEl.textContent = tf('loadingTextures', { done, total });
     },
     (file, tex) => {
       const rank = rankOf(file);
@@ -201,6 +239,18 @@ async function main(): Promise<void> {
   let showLabels = labelsOn;
   let urlTimer: number | undefined;
 
+  const readTuning = (key: string, fallback: number): number => {
+    try {
+      const stored = localStorage.getItem(key);
+      if (stored === null || stored.trim() === '') return fallback;
+      const raw = Number(stored);
+      return Number.isFinite(raw) ? Math.max(0.2, Math.min(3, raw)) : fallback;
+    } catch {
+      return fallback;
+    }
+  };
+  const lookSensitivity = readTuning('planetarium.lookSensitivity', 1);
+  const zoomSensitivity = readTuning('planetarium.zoomSensitivity', 1);
   const uiState: UiState = {
     focusedId: focus,
     paused: clock.isPaused(),
@@ -215,6 +265,8 @@ async function main(): Promise<void> {
     satellites: satellitesOn,
     comets: cometsOn,
     minorBelts: minorBeltsOn,
+    lookSensitivity,
+    zoomSensitivity,
   };
 
   let ui!: Ui;
@@ -228,26 +280,29 @@ async function main(): Promise<void> {
     onActivity: () => requestRender(),
   });
 
+  function writeUrl(): void {
+    const p = new URLSearchParams();
+    p.set('t', clock.now().toISOString());
+    if (controller.focusId !== 'sun') p.set('focus', controller.focusId);
+    if (system.mode === 'real') p.set('mode', 'real');
+    if (Math.abs(clock.getRate() - 1) > 0.001) p.set('rate', String(clock.getRate()));
+    if (clock.isPaused()) p.set('paused', '1');
+    if (!system.showOrbits) p.set('orbits', '0');
+    if (!showLabels) p.set('labels', '0');
+    if (!system.cloudsOn) p.set('clouds', '0');
+    if (!system.nightLightsOn) p.set('night', '0');
+    if (!system.moonLightOn) p.set('moon', '0');
+    if (!system.satellitesOn) p.set('sats', '0');
+    if (!system.cometsOn) p.set('comets', '0');
+    if (!system.minorBeltsOn) p.set('belts', '0');
+    if (controller.freeFly) p.set('fly', '1');
+    if (getLocale() !== 'it') p.set('lang', getLocale());
+    history.replaceState(null, '', `?${p.toString()}`);
+  }
+
   function scheduleUrl(): void {
     window.clearTimeout(urlTimer);
-    urlTimer = window.setTimeout(() => {
-      const p = new URLSearchParams();
-      p.set('t', clock.now().toISOString());
-      if (controller.focusId !== 'sun') p.set('focus', controller.focusId);
-      if (system.mode === 'real') p.set('mode', 'real');
-      if (Math.abs(clock.getRate() - 1) > 0.001) p.set('rate', String(clock.getRate()));
-      if (clock.isPaused()) p.set('paused', '1');
-      if (!system.showOrbits) p.set('orbits', '0');
-      if (!showLabels) p.set('labels', '0');
-      if (!system.cloudsOn) p.set('clouds', '0');
-      if (!system.nightLightsOn) p.set('night', '0');
-      if (!system.moonLightOn) p.set('moon', '0');
-      if (!system.satellitesOn) p.set('sats', '0');
-      if (!system.cometsOn) p.set('comets', '0');
-      if (!system.minorBeltsOn) p.set('belts', '0');
-      if (controller.freeFly) p.set('fly', '1');
-      history.replaceState(null, '', `?${p.toString()}`);
-    }, 350);
+    urlTimer = window.setTimeout(writeUrl, 350);
   }
 
   const callbacks = {
@@ -336,6 +391,32 @@ async function main(): Promise<void> {
       scheduleUrl();
       requestRender(true);
     },
+    onLookSensitivity(v: number) {
+      controller.setPointerTuning(v, controller.pointerSensitivity);
+      try {
+        localStorage.setItem('planetarium.lookSensitivity', String(v));
+      } catch {
+        /* storage non disponibile */
+      }
+    },
+    onZoomSensitivity(v: number) {
+      controller.setPointerTuning(controller.lookSensitivity, v);
+      try {
+        localStorage.setItem('planetarium.zoomSensitivity', String(v));
+      } catch {
+        /* storage non disponibile */
+      }
+    },
+    async onLocale(code: LocaleCode) {
+      try {
+        localStorage.setItem(LOCALE_STORAGE_KEY, code);
+      } catch {
+        /* storage non disponibile */
+      }
+      await setLocale(code);
+      writeUrl();
+      location.reload();
+    },
     onEclipse(kind: EclipseKind) {
       const info = kind === 'solar' ? nextSolarEclipse(clock.now()) : nextLunarEclipse(clock.now());
       clock.seek(info.peak);
@@ -363,6 +444,7 @@ async function main(): Promise<void> {
     },
   };
 
+  controller.setPointerTuning(lookSensitivity, zoomSensitivity);
   ui = new Ui(callbacks, uiState);
   ui.setDate(clock.now());
   controller.setClickFocus((id) => callbacks.onFocus(id));
@@ -435,22 +517,26 @@ async function main(): Promise<void> {
       const ok = st?.ok === true;
       const rows: InfoRow[] = [];
       const alt = ok ? st!.altitudeKm : null;
-      if (alt !== null) rows.push({ label: t('infoAltitude'), value: `${fmtInt.format(alt)} km` });
+      if (alt !== null) rows.push({ label: t('infoAltitude'), value: `${formatInt(alt)} km` });
       const periodMin = ok ? st!.periodMin : satellitePeriodMin(sat);
       if (periodMin > 0) {
+        const totalMin = Math.round(periodMin);
         const value =
-          periodMin >= 120
-            ? `${fmtNum.format(periodMin / 60)} h (${fmtNum.format(periodMin)} min)`
-            : `${fmtNum.format(periodMin)} min`;
+          totalMin >= 120
+            ? tf('fmtDurationHM', {
+                hours: formatNumber(Math.floor(totalMin / 60)),
+                minutes: formatNumber(totalMin % 60),
+              })
+            : tf('fmtMinutes', { v: formatNumber(periodMin) });
         rows.push({ label: t('infoPeriod'), value });
       }
       if (ok && st!.speedKmS > 0) {
-        rows.push({ label: t('infoSpeed'), value: `${fmtNum.format(st!.speedKmS)} km/s` });
+        rows.push({ label: t('infoSpeed'), value: `${formatNumber(st!.speedKmS)} km/s` });
       }
       const earthDistAU = len3(sub3(node.helioEqjAU, earthHelio));
       rows.push({
         label: t('infoEarthDistance'),
-        value: `${fmtInt.format(earthDistAU * AU_KM)} km`,
+        value: `${formatInt(earthDistAU * AU_KM)} km`,
       });
       if (ok) {
         rows.push({
@@ -459,12 +545,12 @@ async function main(): Promise<void> {
         });
         rows.push({
           label: t('infoEpoch'),
-          value: `${st!.epoch.toISOString().slice(0, 16).replace('T', ' ')} UTC`,
+          value: formatDateEvent(st!.epoch),
         });
       }
       ui.updateInfo({
         name: sat.name,
-        description: sat.description,
+        description: description(sat.id, sat.description),
         approximate: sat.approximate,
         rows,
       });
@@ -480,35 +566,32 @@ async function main(): Promise<void> {
       const rows: InfoRow[] = [
         {
           label: t('hudSunDistance'),
-          value: `${fmtNum.format(sunAU)} UA · ${fmtInt.format(sunAU * AU_KM)} km`,
+          value: fmtDistance(sunAU),
         },
         {
           label: t('infoEarthDistance'),
           value:
             earthAU < 0.01
-              ? `${fmtInt.format(earthAU * AU_KM)} km`
-              : `${fmtNum.format(earthAU)} UA`,
+              ? `${formatInt(earthAU * AU_KM)} km`
+              : fmtDistanceAU(earthAU),
         },
-        { label: t('infoEccentricity'), value: fmtNum.format(comet.e) },
+        { label: t('infoEccentricity'), value: formatValue(comet.e) },
       ];
       if (period > 0) {
         rows.push({
           label: t('infoPeriod'),
-          value:
-            period >= 365
-              ? `${fmtNum.format(period / 365.25)} anni (${fmtNum.format(period)} g)`
-              : `${fmtNum.format(period)} g`,
+          value: period >= 365 ? fmtPeriodYearsDays(period) : fmtPeriod(period),
         });
       } else {
         rows.push({ label: t('infoPeriod'), value: t('infoNotPeriodic') });
       }
       const next = nextPerihelionDate(comet, date);
       if (next) {
-        rows.push({ label: t('infoNextPerihelion'), value: next.toISOString().slice(0, 10) });
+        rows.push({ label: t('infoNextPerihelion'), value: formatDateDay(next) });
       }
       ui.updateInfo({
         name: comet.name,
-        description: comet.description,
+        description: description(comet.id, comet.description),
         approximate: comet.approximate,
         rows,
       });
@@ -520,8 +603,9 @@ async function main(): Promise<void> {
     const sunDistAU = len3(helio);
     const earthDistAU = def.id === 'earth' ? null : len3(sub3(helio, earthHelio));
     ui.updateInfo({
-      name: def.name,
-      description: DESCRIPTIONS[def.id] ?? '',
+      id: def.id,
+      name: bodyName(def.id, def.name),
+      description: description(def.id, DESCRIPTIONS[def.id] ?? ''),
       approximate: Boolean(def.approximate),
       radiusKm: def.radiusKm,
       sunDistAU,
@@ -529,6 +613,104 @@ async function main(): Promise<void> {
       periodDays: orbitalPeriodDays(def),
       rotationHours: def.rotationHours ?? null,
     });
+  };
+
+  const updateDataPanel = (date: Date) => {
+    const id = controller.focusId;
+    const node = system.getNode(id);
+    const earthHelio = system.getNode('earth').helioEqjAU;
+    const metrics: DataMetric[] = [];
+    const add = (key: Parameters<typeof t>[0], value: string) => {
+      metrics.push({ label: t(key), value });
+    };
+
+    if (node.satDef) {
+      const st = node.satState;
+      const ok = st?.ok === true;
+      if (ok) add('dpAltitude', `${formatInt(st!.altitudeKm)} km`);
+      const earthKm = len3(sub3(node.helioEqjAU, earthHelio)) * AU_KM;
+      add('dpEarthDistance', `${formatInt(earthKm)} km`);
+      add('dpSunDistance', fmtDistance(len3(node.helioEqjAU)));
+      if (ok && st!.speedKmS > 0) add('dpOrbitalSpeed', `${formatNumber(st!.speedKmS)} km/s`);
+      const periodMin = ok ? st!.periodMin : satellitePeriodMin(node.satDef);
+      if (periodMin > 0) add('dpPeriod', fmtPeriod(periodMin / 1440));
+      if (ok) {
+        add('dpTleAge', tf('fmtDays', { v: formatNumber(st!.tleAgeDays) }));
+        add('dpEpoch', formatDateEvent(st!.epoch));
+      }
+      ui.updateDataPanel({ name: node.satDef.name, metrics });
+      return;
+    }
+
+    if (node.cometDef) {
+      const comet = node.cometDef;
+      const p = cometHelioEqjAU(comet, date);
+      const sunAU = len3(p);
+      const earthAU = len3(sub3(p, earthHelio));
+      add('dpSunDistance', fmtDistance(sunAU));
+      add('dpEarthDistance', fmtDistance(earthAU));
+      add('dpLightTime', fmtLightTime(lightTimeFromSunSec(sunAU)));
+      const speed = orbitalSpeedKmS((d) => cometHelioEqjAU(comet, d), date);
+      if (speed !== null) add('dpOrbitalSpeed', `${formatNumber(speed)} km/s`);
+      const phase = illuminationFraction(p, earthHelio);
+      if (phase !== null) add('dpIllumination', `${formatNumber(phase * 100)}%`);
+      const periodDays = cometPeriodDays(comet);
+      if (periodDays > 0) add('dpPeriod', fmtPeriod(periodDays));
+      const next = nextPerihelionDate(comet, date);
+      if (next) add('infoNextPerihelion', formatDateDay(next));
+      ui.updateDataPanel({ name: comet.name, metrics });
+      return;
+    }
+
+    const def = getBody(id);
+    const helio = node.helioEqjAU;
+    const sunAU = len3(helio);
+    const earthAU = id === 'earth' ? null : len3(sub3(helio, earthHelio));
+
+    if (id === 'sun') {
+      const d = len3(earthHelio);
+      add('dpEarthDistance', fmtDistance(d));
+      add('dpLightTime', fmtLightTime(lightTimeFromSunSec(d)));
+    } else {
+      add('dpSunDistance', fmtDistance(sunAU));
+      add('dpLightTime', fmtLightTime(lightTimeFromSunSec(sunAU)));
+      if (id === 'earth') {
+        const moon = system.getNode('moon');
+        add('dpMoonDistance', fmtDistance(len3(sub3(moon.helioEqjAU, helio))));
+      } else if (earthAU !== null) {
+        add('dpEarthDistance', fmtDistance(earthAU));
+      }
+    }
+
+    if (def.kind !== 'star') {
+      let speed: number | null = null;
+      if (def.kind === 'moon' && def.parent) {
+        speed = orbitalSpeedKmS((d) => moonOffsetEqj(def, d), date);
+      } else {
+        speed = bodyOrbitalSpeedKmS(id, date);
+      }
+      if (speed !== null) add('dpOrbitalSpeed', `${formatNumber(speed)} km/s`);
+    }
+
+    const observerDistanceAU =
+      id === 'sun' ? len3(earthHelio) : id === 'earth' ? null : earthAU;
+    if (observerDistanceAU !== null) {
+      const diameter = angularDiameterDeg(def.radiusKm, observerDistanceAU);
+      if (diameter !== null) add('dpApparentDiameter', fmtAngle(diameter));
+    }
+    if (id !== 'earth' && id !== 'sun') {
+      const phase = illuminationFraction(helio, earthHelio);
+      if (phase !== null) add('dpIllumination', `${formatNumber(phase * 100)}%`);
+    }
+
+    const period = orbitalPeriodDays(def);
+    if (period > 0) add('dpPeriod', fmtPeriod(period));
+    if (def.rotationHours) add('dpRotation', fmtRotation(def.rotationHours));
+    if (def.obliquityDeg !== undefined) add('dpObliquity', `${formatValue(def.obliquityDeg)}°`);
+    const gravity = SURFACE_GRAVITY[def.id];
+    if (gravity !== undefined) add('dpGravity', `${formatValue(gravity)} m/s²`);
+
+    ui.updateDataPanel({ name: bodyName(def.id, def.name), metrics });
   };
 
   const itemsForLabels = (): LabelItem[] => {
@@ -541,7 +723,7 @@ async function main(): Promise<void> {
         if (focusId !== def.parent && focusId !== def.id) continue;
       }
       if ((def.kind === 'asteroid' || def.kind === 'kuiper') && focusId !== def.id) continue;
-      out.push({ id: def.id, name: def.name, pos: node.renderPos, kind: def.kind });
+      out.push({ id: def.id, name: bodyName(def.id, def.name), pos: node.renderPos, kind: def.kind });
     }
     return out;
   };
@@ -581,7 +763,7 @@ async function main(): Promise<void> {
         date,
         rate: clock.getRate(),
         paused: clock.isPaused(),
-        focusName: node.def.name,
+        focusName: bodyName(node.def.id, node.def.name),
         realScale: system.mode === 'real',
         camDist: camera.position.distanceTo(node.renderPos),
       });
@@ -589,6 +771,7 @@ async function main(): Promise<void> {
     if (forceUi || now - lastInfo >= 400) {
       lastInfo = now;
       updateInfo(date);
+      updateDataPanel(date);
     }
     forceUi = false;
 
@@ -618,6 +801,14 @@ async function main(): Promise<void> {
     }
   }
 
+  // Precompila gli shader senza bloccare il thread principale (KHR_parallel_shader_compile).
+  loadingEl.textContent = t('loadingShaders');
+  try {
+    await renderer.compileAsync(system.scene, camera);
+  } catch {
+    renderer.compile(system.scene, camera);
+  }
+
   started = true;
   requestRender(true);
 }
@@ -625,5 +816,5 @@ async function main(): Promise<void> {
 main().catch((err) => {
   console.error(err);
   const el = document.getElementById('loading');
-  if (el) el.textContent = `Errore: ${err instanceof Error ? err.message : String(err)}`;
+  if (el) el.textContent = tf('loadError', { msg: err instanceof Error ? err.message : String(err) });
 });

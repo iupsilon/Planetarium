@@ -35,6 +35,7 @@ import {
   sampleOrbitEqj,
   solveKepler,
   sub3,
+  vec3,
 } from '../src/core/ephemeris';
 import {
   AU_KM,
@@ -46,6 +47,13 @@ import {
   formatRate,
 } from '../src/core/scale';
 import { rateToSlider, sliderToRate } from '../src/ui/ui';
+import {
+  angularDiameterDeg,
+  bodyOrbitalSpeedKmS,
+  illuminationFraction,
+  lightTimeFromSunSec,
+  orbitalSpeedKmS,
+} from '../src/core/astroMetrics';
 
 const D = (iso: string) => new Date(iso);
 
@@ -495,5 +503,30 @@ describe('scale e proiezioni', () => {
     const parentDispReal = displayRadius(parentRadiusKm, 'real');
     expect(Math.hypot(real.x, real.y, real.z)).toBeCloseTo((384400 / AU_KM) * 100, 5);
     expect(Math.hypot(real.x, real.y, real.z)).toBeGreaterThan(parentDispReal * 10);
+  });
+});
+
+
+describe('metriche astronomiche del pannello dati', () => {
+  it('calcola illuminazione, diametro apparente e tempo luce', () => {
+    expect(illuminationFraction(vec3(1, 0, 0), vec3(0, 0, 0))).toBeCloseTo(1, 12);
+    expect(illuminationFraction(vec3(1, 0, 0), vec3(2, 0, 0))).toBeCloseTo(0, 12);
+    expect(illuminationFraction(vec3(1, 0, 0), vec3(1, 1, 0))).toBeCloseTo(0.5, 12);
+    expect(illuminationFraction(vec3(0, 0, 0), vec3(1, 0, 0))).toBeNull();
+    expect(angularDiameterDeg(696340, 1)).toBeCloseTo(0.533, 2);
+    expect(angularDiameterDeg(0, 1)).toBeNull();
+    expect(lightTimeFromSunSec(1)).toBeCloseTo(499.0048, 3);
+  });
+
+  it('stima la velocità orbitale terrestre reale', () => {
+    const date = D('2026-12-25T00:00:00Z');
+    const speed = bodyOrbitalSpeedKmS('earth', date);
+    expect(speed).not.toBeNull();
+    expect(speed!).toBeGreaterThan(29.2);
+    expect(speed!).toBeLessThan(30.4);
+    const moon = getBody('moon');
+    const moonSpeed = orbitalSpeedKmS((d) => moonOffsetEqj(moon, d), date);
+    expect(moonSpeed!).toBeGreaterThan(0.9);
+    expect(moonSpeed!).toBeLessThan(1.2);
   });
 });

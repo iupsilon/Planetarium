@@ -1,4 +1,6 @@
 // Conversioni tra unità astronomiche reali e unità di scena.
+
+import { formatNumber, t, tf } from '../i18n';
 // Due modalità:
 //  - 'compressed' (default): direzioni e fasi reali, raggi e distanze compressi
 //    per leggibilità (pianeti visibili e orbite distinguibili).
@@ -81,15 +83,16 @@ export function displayMoonOffset(
   return eqjToScene(scale3(relAU, k));
 }
 
-/** Formatta una velocità in unità leggibili italiane. */
+/** Formatta una velocità in unità leggibili nel locale attivo. */
 export function formatRate(rate: number): string {
-  if (rate === 1) return '1× (tempo reale)';
+  if (rate === 1) return t('rateRealtime');
   const perSec = rate;
-  if (perSec < 60) return `${perSec.toFixed(perSec < 10 ? 1 : 0)}×`;
-  if (perSec < 3600) return `${(perSec / 60).toFixed(1)} min/s`;
-  if (perSec < 86400) return `${(perSec / 3600).toFixed(1)} h/s`;
-  if (perSec < 86400 * 30) return `${(perSec / 86400).toFixed(1)} g/s`;
-  if (perSec < 86400 * 365) return `${(perSec / (86400 * 30.4375)).toFixed(1)} mesi/s`;
-  if (perSec < 86400 * 365.25 * 100) return `${(perSec / (86400 * 365.25)).toFixed(1)} anni/s`;
-  return `${(perSec / (86400 * 365.25 * 100)).toFixed(1)} secoli/s`;
+  const fmt = (v: number) => formatNumber(Number(v.toFixed(1)));
+  if (perSec < 60) return `${fmt(perSec < 10 ? perSec : Math.round(perSec))}×`;
+  if (perSec < 3600) return tf('rateMinSec', { v: fmt(perSec / 60) });
+  if (perSec < 86400) return tf('rateHourSec', { v: fmt(perSec / 3600) });
+  if (perSec < 86400 * 30) return tf('rateDaySec', { v: fmt(perSec / 86400) });
+  if (perSec < 86400 * 365) return tf('rateMonthSec', { v: fmt(perSec / (86400 * 30.4375)) });
+  if (perSec < 86400 * 365.25 * 100) return tf('rateYearSec', { v: fmt(perSec / (86400 * 365.25)) });
+  return tf('rateCenturySec', { v: fmt(perSec / (86400 * 365.25 * 100)) });
 }

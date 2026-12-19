@@ -19,6 +19,10 @@ export interface TimelineEvent {
   date: Date;
   kind: TimelineEventKind;
   label: string;
+  /** Dati strutturati per la localizzazione a runtime. */
+  eclipseKind?: EclipseKind;
+  eclipseType?: string;
+  cometId?: string;
   /** Corpo da focalizzare saltando all'evento. */
   focusId: string;
 }
@@ -46,6 +50,8 @@ function eclipseEvents(
         date: e.peak,
         kind,
         label: `Eclissi ${kind === 'solar' ? 'solare' : 'lunare'} ${e.type}`,
+        eclipseKind: kind,
+        eclipseType: e.type,
         focusId: kind === 'solar' ? 'earth' : 'moon',
       });
     }
@@ -106,6 +112,7 @@ function perihelionEvents(startMs: number, endMs: number): TimelineEvent[] {
         date: next,
         kind: 'perihelion',
         label: `${comet.name}: perielio`,
+        cometId: comet.id,
         focusId: comet.id,
       });
       next = new Date(next.getTime() + periodMs);

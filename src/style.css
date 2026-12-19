@@ -134,6 +134,36 @@ body.freefly #scene {
   backdrop-filter: blur(10px);
 }
 
+.lang-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.lang-row > span {
+  flex: 0 0 auto;
+}
+
+.lang-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--panel-border);
+  background: rgba(20, 28, 44, 0.9);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+}
+
+.lang-select option {
+  background: #0d1424;
+  color: var(--text);
+}
+
 .body-search-wrap {
   position: relative;
   flex: 0 0 auto;
@@ -847,6 +877,139 @@ body.freefly #scene {
   color: #fff;
 }
 
+.tuning {
+  display: grid;
+  gap: 3px;
+  margin: 2px 2px 4px;
+}
+
+.tune-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.tune-row > span {
+  flex: 0 0 auto;
+}
+
+.tune-row input[type='range'] {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: var(--accent);
+  height: 14px;
+}
+
+.mobile-only {
+  display: none;
+}
+
+#data-panel {
+  position: absolute;
+  top: calc(var(--hud-clearance, 64px) + 4px);
+  right: 12px;
+  z-index: 10;
+  width: 238px;
+  max-width: calc(100vw - 24px);
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  backdrop-filter: blur(10px);
+  font-size: 11px;
+}
+
+#data-panel.open {
+  max-height: calc(100vh - var(--hud-clearance, 64px) - var(--tl-clearance, 116px) - 16px);
+  overflow-y: auto;
+}
+
+#data-panel-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 1px 2px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.dp-title {
+  flex: 0 0 auto;
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+}
+
+.dp-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: #fff;
+}
+
+.dp-chev {
+  flex: 0 0 auto;
+  color: var(--muted);
+  transform: rotate(-90deg);
+  transition: transform 0.15s ease;
+}
+
+#data-panel.open .dp-chev {
+  transform: rotate(0deg);
+}
+
+.dp-summary,
+.dp-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.dp-metrics {
+  display: none;
+}
+
+#data-panel.open .dp-summary {
+  display: none;
+}
+
+#data-panel.open .dp-metrics {
+  display: flex;
+}
+
+.dp-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 1px 2px;
+}
+
+.dp-label {
+  flex: 0 1 auto;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.dp-value {
+  flex: 0 1 auto;
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
 #freefly-hint {
   position: absolute;
   top: 70px;
@@ -1047,12 +1210,55 @@ body.freefly #scene {
 
 @media (max-width: 700px) {
   #panel {
-    width: 220px;
+    width: min(270px, calc(100vw - 24px));
     font-size: 12px;
+    z-index: 15;
+    transform: translateX(calc(-100% - 24px));
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 0.18s ease, opacity 0.18s ease;
+  }
+  body.mobile-panel-open #panel {
+    transform: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  #panel-toggle.mobile-only {
+    display: flex;
+    position: absolute;
+    top: 62px;
+    right: 8px;
+    z-index: 20;
+    padding: 6px 10px;
+    border-radius: 9px;
+    border: 1px solid var(--panel-border);
+    background: var(--panel);
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    backdrop-filter: blur(10px);
+  }
+  .tuning {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .tune-row input[type='range'] {
+    height: 22px;
+  }
+  .toggle {
+    padding: 4px 0;
   }
 }
 
 @media (max-width: 600px) {
+  #data-panel {
+    top: max(calc(var(--hud-clearance, 64px) + 58px), 102px);
+    right: 8px;
+    width: min(224px, calc(100vw - 16px));
+    font-size: 10.5px;
+  }
   #hud {
     top: 6px;
     padding: 5px 9px;
@@ -1118,4 +1324,62 @@ body.freefly #scene {
   .tl-row2 {
     padding-top: 4px;
   }
+}
+
+
+/* ---------- RTL (arabo) ---------- */
+[dir='rtl'] #panel {
+  left: auto;
+  right: 12px;
+}
+
+[dir='rtl'] #data-panel {
+  right: auto;
+  left: 12px;
+}
+
+[dir='rtl'] #panel .body-search {
+  padding: 5px 8px 5px 26px;
+}
+
+[dir='rtl'] #panel .search-clear {
+  right: auto;
+  left: 4px;
+}
+
+[dir='rtl'] #panel .search-kbd {
+  right: auto;
+  left: 26px;
+}
+
+[dir='rtl'] .tune-row input[type='range'],
+[dir='rtl'] input[type='range'] {
+  direction: ltr;
+}
+
+@media (max-width: 700px) {
+  [dir='rtl'] #panel {
+    left: auto;
+    right: 12px;
+    transform: translateX(calc(100% + 24px));
+  }
+  [dir='rtl'] body.mobile-panel-open #panel {
+    transform: none;
+  }
+  [dir='rtl'] #panel-toggle.mobile-only {
+    right: auto;
+    left: 8px;
+  }
+  [dir='rtl'] #data-panel {
+    right: auto;
+    left: 8px;
+  }
+}
+
+[dir='rtl'] #data-panel-toggle {
+  text-align: right;
+}
+
+[dir='rtl'] .dp-value {
+  text-align: left;
 }

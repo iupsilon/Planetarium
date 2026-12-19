@@ -24,6 +24,10 @@ export class CameraController {
   readonly controls: OrbitControls;
   focusId = 'sun';
   freeFly = false;
+  /** Moltiplicatore sensibilità look (1 = default). */
+  lookSensitivity = 1;
+  /** Moltiplicatore sensibilità pan/zoom in volo libero (1 = default). */
+  pointerSensitivity = 1;
   private detached = false;
   private tween: Tween | null = null;
   private originPos = new THREE.Vector3();
@@ -31,10 +35,12 @@ export class CameraController {
   private yaw = 0;
   private pitch = 0;
   private dragging = false;
+  private panDrag = false;
   private panPending = false;
   private ptrX = 0;
   private ptrY = 0;
   private onClickFocus?: (id: string) => void;
+  private ignorePointerUnlock = false;
 
   constructor(
     readonly camera: THREE.PerspectiveCamera,
@@ -117,7 +123,7 @@ export class CameraController {
     const dist = node.satDef
       ? Math.max(node.radius * kindMul, this.system.getNode('earth').radius * 2.4)
       : Math.max(node.radius * kindMul, node.radius + 1e-5);
-    this.controls.minDistance = node.radius * 1.12;
+    this.controls.minDistance = node.satDef ? node.radius * 8 : node.radius * 1.12;
     this.controls.maxDistance = MAX_VIEW_DISTANCE;
 
     if (instant) {
@@ -187,9 +193,23 @@ export class CameraController {
     };
   }
 
+  /** Imposta sensibilità mouse/rotella in volo libero. */
+  setPointerTuning(look: number, pointer: number): void {
+    this.lookSensitivity = Math.max(0.2, Math.min(3, look));
+    this.pointerSensitivity = Math.max(0.2, Math.min(3, pointer));
+  }
+
   setFreeFly(on: boolean): void {
     if (on === this.freeFly) return;
     this.freeFly = on;
+    if (!on) {
+      this.dragging = false;
+      this.panDrag = false;
+      if (document.pointerLockElement === this.dom) {
+        this.ignorePointerUnlock = true;
+        document.exitPointerLock();
+      }
+    }
     const node = this.system.nodes.get(this.focusId)!;
     const absCam = this.originPos.clone().add(this.camera.position);
     if (on) {
@@ -216,6 +236,19 @@ export class CameraController {
       if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLSelectElement) return;
       this.keys.add(ev.code);
       if (this.freeFly) this.onActivity?.();
+      if (ev.code === 'KeyP' && this.freeFly && !ev.repeat) {
+        if (document.pointerLockElement === this.dom) {
+          this.ignorePointerUnlock = true;
+          document.exitPointerLock();
+        } else {
+          const req = this.dom.requestPointerLock?.() as unknown as
+            | Promise<void>
+            | undefined;
+          req?.catch(() => {
+            /* pointer lock negato dal browser */
+          });
+        }
+      }
       if (ev.code === 'Escape' && this.freeFly) {
         this.setFreeFly(false);
         this.onExitFreeFly?.();
@@ -226,6 +259,22 @@ export class CameraController {
       if (this.freeFly) this.onActivity?.();
     });
     window.addEventListener('blur', () => this.keys.clear());
+    // Il browser consuma Escape per sbloccare il pointer lock: senza questo
+    // listener il volo libero resterebbe attivo dopo Esc.
+    document.addEventListener('pointerlockchange', () => {
+      if (document.pointerLockElement === this.dom) {
+        this.ignorePointerUnlock = false;
+        return;
+      }
+      if (this.ignorePointerUnlock) {
+        this.ignorePointerUnlock = false;
+        return;
+      }
+      if (this.freeFly) {
+        this.setFreeFly(false);
+        this.onExitFreeFly?.();
+      }
+    });
 
     this.dom.addEventListener('pointerdown', (ev) => {
       if (!this.freeFly) {
@@ -236,10 +285,15 @@ export class CameraController {
         return;
       }
       this.dragging = true;
+      // Drag destro o Shift/Alt + sinistro = pan; altrimenti look.
+      this.panDrag = ev.button === 2 || ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.altKey;
       this.ptrX = ev.clientX;
       this.ptrY = ev.clientY;
-      this.dom.setPointerCapture(ev.pointerId);
+      if (document.pointerLockElement !== this.dom) this.dom.setPointerCapture(ev.pointerId);
       this.onActivity?.();
+    });
+    this.dom.addEventListener('contextmenu', (ev) => {
+      if (this.freeFly) ev.preventDefault();
     });
     this.dom.addEventListener('pointermove', (ev) => {
       if (!this.freeFly) {
@@ -251,21 +305,40 @@ export class CameraController {
         if (ev.buttons !== 0 || this.panPending) this.onActivity?.();
         return;
       }
-      if (!this.dragging) return;
-      const dx = ev.clientX - this.ptrX;
-      const dy = ev.clientY - this.ptrY;
-      this.ptrX = ev.clientX;
-      this.ptrY = ev.clientY;
-      // Trascinamento come OrbitControls: il mondo segue il cursore.
-      this.yaw += dx * 0.0026;
-      this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch + dy * 0.0026));
-      this.camera.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ'));
+      const locked = document.pointerLockElement === this.dom;
+      if (!this.dragging && !locked) return;
+      const dx = locked ? ev.movementX : ev.clientX - this.ptrX;
+      const dy = locked ? ev.movementY : ev.clientY - this.ptrY;
+      if (!locked) {
+        this.ptrX = ev.clientX;
+        this.ptrY = ev.clientY;
+      }
+      if (this.panDrag && !locked) {
+        // Pan: il mondo segue il cursore, come OrbitControls.
+        const node = this.system.nodes.get(this.focusId)!;
+        const nodeRel = new THREE.Vector3().copy(node.pos).sub(this.originPos);
+        const dist = Math.max(this.camera.position.distanceTo(nodeRel), node.radius * 2);
+        const worldPerPx =
+          (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * dist) /
+          Math.max(1, this.dom.clientHeight || window.innerHeight);
+        const k = worldPerPx * this.pointerSensitivity;
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
+        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);
+        this.camera.position.addScaledVector(right, -dx * k).addScaledVector(up, dy * k);
+      } else {
+        // Trascinamento come OrbitControls: il mondo segue il cursore.
+        const k = 0.0026 * this.lookSensitivity;
+        this.yaw += dx * k;
+        this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch + dy * k));
+        this.camera.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ'));
+      }
       this.onActivity?.();
     });
     this.dom.addEventListener('pointerup', (ev) => {
       this.panPending = false;
       if (this.freeFly) {
         this.dragging = false;
+        this.panDrag = false;
         try {
           this.dom.releasePointerCapture(ev.pointerId);
         } catch {
@@ -290,7 +363,9 @@ export class CameraController {
         const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
         const nodeRel = new THREE.Vector3().copy(node.pos).sub(this.originPos);
         const baseDist = Math.max(this.camera.position.distanceTo(nodeRel), node.radius * 2);
-        const step = -Math.sign(ev.deltaY) * Math.max(0.01, baseDist * 0.12);
+        const step =
+          -Math.sign(ev.deltaY) *
+          Math.max(0.01, baseDist * 0.12 * this.pointerSensitivity);
         this.camera.position.addScaledVector(forward, step);
         this.onActivity?.();
       },
@@ -319,7 +394,7 @@ export class CameraController {
   onScaleModeChanged(): void {
     const node = this.system.nodes.get(this.focusId);
     if (!node) return;
-    this.controls.minDistance = node.radius * 1.12;
+    this.controls.minDistance = node.satDef ? node.radius * 8 : node.radius * 1.12;
     this.controls.maxDistance = MAX_VIEW_DISTANCE;
     this.tween = null;
   }

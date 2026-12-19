@@ -4,13 +4,25 @@
 import * as THREE from 'three';
 import { BODIES, getBody, type BodyDef } from '../core/bodies';
 import { COMETS } from '../core/comets';
-import { RATE_PRESETS, SimClock } from '../core/clock';
 import type { EclipseKind } from '../core/eclipses';
-import { timelineEventsInRange, type TimelineEvent } from '../core/events';
+import type { TimelineEvent } from '../core/events';
 import { SATELLITES } from '../core/satellites';
-import { formatRate } from '../core/scale';
-import { t, type StringKey } from '../i18n';
-import type { EventsRequest, EventsResponse } from '../workers/events.worker';
+import {
+  bodyName,
+  formatInt,
+  getLocale,
+  LOCALES,
+  t,
+  type LocaleCode,
+  type StringKey,
+} from '../i18n';
+import { fmtDistance, fmtDistanceAU, fmtPeriod, fmtPeriodYearsDays, fmtRotation } from '../format';
+import { HudView, type HudData } from './hud';
+import { TimelineView } from './timeline';
+import { DataPanel, type DataPanelData } from './dataPanel';
+export { sliderToRate, rateToSlider } from './timeline';
+export type { HudData } from './hud';
+export type { DataPanelData, DataMetric } from './dataPanel';
 
 export type ToggleKey =
   | 'orbits'
@@ -36,6 +48,9 @@ export interface UiCallbacks {
   onFreeFly(on: boolean): void;
   onEclipse(kind: EclipseKind): void;
   onTimelineEvent(event: TimelineEvent): void;
+  onLookSensitivity(v: number): void;
+  onZoomSensitivity(v: number): void;
+  onLocale(code: LocaleCode): void;
 }
 
 export interface UiState {
@@ -52,6 +67,8 @@ export interface UiState {
   satellites: boolean;
   comets: boolean;
   minorBelts: boolean;
+  lookSensitivity: number;
+  zoomSensitivity: number;
 }
 
 export interface InfoRow {
@@ -60,6 +77,7 @@ export interface InfoRow {
 }
 
 export interface InfoData {
+  id?: string;
   name: string;
   description: string;
   approximate?: boolean;
@@ -73,44 +91,11 @@ export interface InfoData {
   rotationHours?: number | null;
 }
 
-export interface HudData {
-  date: Date;
-  rate: number;
-  paused: boolean;
-  focusName: string;
-  realScale: boolean;
-  camDist: number;
-}
-
 export interface LabelItem {
   id: string;
   name: string;
   pos: THREE.Vector3;
   kind: string;
-}
-
-const IT_NUM = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 });
-const IT_INT = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 0 });
-const IT_SMALL = new Intl.NumberFormat('it-IT', { maximumSignificantDigits: 3 });
-const DATE_FMT = new Intl.DateTimeFormat('it-IT', {
-  weekday: 'short',
-  day: '2-digit',
-  month: 'short',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  timeZone: 'UTC',
-});
-
-const SLIDER_MAX_LOG = Math.log10(SimClock.MAX_RATE);
-
-export function sliderToRate(v: number): number {
-  const clamped = Math.max(0, Math.min(1000, v));
-  return Math.min(SimClock.MAX_RATE, Math.pow(10, (clamped / 1000) * SLIDER_MAX_LOG));
-}
-export function rateToSlider(rate: number): number {
-  return Math.min(1000, Math.max(0, (Math.log10(Math.max(1, rate)) / SLIDER_MAX_LOG) * 1000));
 }
 
 const normalizeText = (s: string): string =>
@@ -147,24 +132,6 @@ const ORBIT_DOT: Record<string, string> = {
   orcus: '#9fa8b5',
   varuna: '#8f9fb1',
 };
-
-const DAY_MS = 86400000;
-const SCRUB_WINDOWS: { days: number; key: StringKey }[] = [
-  { days: 30, key: 'tlWindow1m' },
-  { days: 182.625, key: 'tlWindow6m' },
-  { days: 365.25, key: 'tlWindow1y' },
-  { days: 1826.25, key: 'tlWindow5y' },
-  { days: 7305, key: 'tlWindow20y' },
-];
-
-const EVENT_DATE_FMT = new Intl.DateTimeFormat('it-IT', {
-  day: '2-digit',
-  month: 'short',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  timeZone: 'UTC',
-});
 
 interface PanelBody {
   id: string;
@@ -205,39 +172,16 @@ export class Ui {
   private labelEls = new Map<string, LabelView>();
   private labelSeen = new Set<string>();
   private hudEl: HTMLElement;
-  private hudFocusEl: HTMLElement | null = null;
-  private hudDateEl: HTMLElement | null = null;
-  private hudRateEl: HTMLElement | null = null;
-  private hudScaleEl: HTMLElement | null = null;
-  private hudCamEl: HTMLElement | null = null;
   private lastInfoHtml = '';
   private panelEl: HTMLElement;
+  private panelToggleEl: HTMLButtonElement | null = null;
   private timelineEl: HTMLElement;
+  private timeline!: TimelineView;
+  private dataPanel!: DataPanel;
+  private hud!: HudView;
   private labelsEl: HTMLElement;
-  private dateInput!: HTMLInputElement;
-  private playBtn!: HTMLButtonElement;
-  private rateLabel!: HTMLElement;
-  private slider!: HTMLInputElement;
-  private rateBtns = new Map<number, HTMLButtonElement>();
   private infoEl!: HTMLElement;
   private toggleInputs = new Map<ToggleKey, HTMLInputElement>();
-  private scrubInput!: HTMLInputElement;
-  private scrubFill!: HTMLElement;
-  private scrubMarkersEl!: HTMLElement;
-  private scrubPrevBtn!: HTMLButtonElement;
-  private scrubNextBtn!: HTMLButtonElement;
-  private scrubStartMs = 0;
-  private scrubEndMs = 0;
-  private scrubCurrentMs = Date.now();
-  private scrubWindowDays = 365.25;
-  private scrubDragging = false;
-  private scrubEvents: TimelineEvent[] = [];
-  private scrubEventsKey = '';
-  private scrubEventsDirty = false;
-  private scrubRefreshTimer: number | undefined;
-  private eventsWorker: Worker | null = null;
-  private eventsWorkerFailed = false;
-  private eventsReqId = 0;
 
   constructor(
     private cb: UiCallbacks,
@@ -247,10 +191,11 @@ export class Ui {
     this.panelEl = document.getElementById('panel')!;
     this.timelineEl = document.getElementById('timeline')!;
     this.labelsEl = document.getElementById('labels')!;
-    this.buildHud();
+    this.hud = new HudView(this.hudEl);
+    this.dataPanel = new DataPanel();
     this.buildPanel(state);
-    this.initEventsWorker();
-    this.buildTimeline(state);
+    this.buildPanelToggle();
+    this.timeline = new TimelineView(this.timelineEl, this.cb, state);
     this.syncPanelClearance();
     if (typeof ResizeObserver !== 'undefined') {
       const ro = new ResizeObserver(() => this.syncPanelClearance());
@@ -273,33 +218,24 @@ export class Ui {
     document.documentElement.style.setProperty('--hud-clearance', `${Math.round(hudRect.bottom + 8)}px`);
   }
 
-  private buildHud(): void {
-    this.hudEl.innerHTML = `
-      <div class="hud-row">
-        <span class="hud-title">${t('appTitle')}</span>
-        <span class="hud-sub">${t('appSubtitle')}</span>
-        <span class="hud-sep">·</span>
-        <span id="hud-focus" class="hud-focus"></span>
-        <span class="hud-sep">·</span>
-        <span id="hud-date" class="hud-date"></span>
-      </div>
-      <div class="hud-row hud-row2">
-        <span id="hud-rate"></span>
-        <span class="hud-sep">·</span>
-        <span id="hud-scale"></span>
-        <span class="hud-sep">·</span>
-        <span id="hud-cam"></span>
-      </div>
-    `;
-    this.hudFocusEl = this.hudEl.querySelector('#hud-focus');
-    this.hudDateEl = this.hudEl.querySelector('#hud-date');
-    this.hudRateEl = this.hudEl.querySelector('#hud-rate');
-    this.hudScaleEl = this.hudEl.querySelector('#hud-scale');
-    this.hudCamEl = this.hudEl.querySelector('#hud-cam');
+  private buildPanelToggle(): void {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'panel-toggle';
+    btn.className = 'mobile-only';
+    btn.textContent = t('panelToggle');
+    btn.setAttribute('aria-expanded', 'false');
+    btn.addEventListener('click', () => {
+      const open = !document.body.classList.contains('mobile-panel-open');
+      this.setMobilePanel(open);
+    });
+    document.getElementById('app')?.appendChild(btn);
+    this.panelToggleEl = btn;
   }
 
-  private setText(el: HTMLElement | null, value: string): void {
-    if (el && el.textContent !== value) el.textContent = value;
+  private setMobilePanel(open: boolean): void {
+    document.body.classList.toggle('mobile-panel-open', open);
+    this.panelToggleEl?.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
 
   private makeBodyButton(def: PanelBody): HTMLButtonElement {
@@ -321,7 +257,10 @@ export class Ui {
       badge.title = t('approxOrbit');
       btn.appendChild(badge);
     }
-    btn.addEventListener('click', () => this.cb.onFocus(def.id));
+    btn.addEventListener('click', () => {
+      this.setMobilePanel(false);
+      this.cb.onFocus(def.id);
+    });
     this.bodyButtons.set(def.id, btn);
     return btn;
   }
@@ -333,6 +272,26 @@ export class Ui {
     listTitle.className = 'panel-title';
     listTitle.textContent = t('panelBodies');
     this.panelEl.appendChild(listTitle);
+
+    const langRow = document.createElement('label');
+    langRow.className = 'lang-row';
+    const langText = document.createElement('span');
+    langText.textContent = t('langLabel');
+    const langSel = document.createElement('select');
+    langSel.id = 'lang-select';
+    langSel.className = 'lang-select';
+    langSel.setAttribute('aria-label', t('langLabel'));
+    for (const loc of LOCALES) {
+      const opt = document.createElement('option');
+      opt.value = loc.code;
+      opt.textContent = loc.nativeName;
+      langSel.appendChild(opt);
+    }
+    const activeLocale = getLocale();
+    if ([...langSel.options].some((o) => o.value === activeLocale)) langSel.value = activeLocale;
+    langSel.addEventListener('change', () => this.cb.onLocale(langSel.value as LocaleCode));
+    langRow.append(langText, langSel);
+    this.panelEl.appendChild(langRow);
 
     const searchWrap = document.createElement('div');
     searchWrap.className = 'body-search-wrap';
@@ -364,7 +323,7 @@ export class Ui {
 
     const toPanel = (b: BodyDef): PanelBody => ({
       id: b.id,
-      name: b.name,
+      name: bodyName(b.id, b.name),
       approximate: b.approximate,
     });
     const groups: { key: string; title?: string; extra: string; expanded?: boolean; defs: PanelBody[] }[] = [
@@ -399,7 +358,7 @@ export class Ui {
     for (const pid of parentIds) {
       groups.push({
         key: `moons-${pid}`,
-        title: `${t('groupMoonsPrefix')} ${getBody(pid).name}`,
+        title: `${t('groupMoonsPrefix')} ${bodyName(pid, getBody(pid).name)}`,
         extra: 'lune luna satellite naturali moons',
         defs: BODIES.filter((b) => b.parent === pid).map(toPanel),
       });
@@ -583,6 +542,32 @@ export class Ui {
     }
     this.panelEl.appendChild(opts);
 
+    const tuning = document.createElement('div');
+    tuning.className = 'tuning';
+    const addTune = (
+      label: string,
+      value: number,
+      onInput: (v: number) => void,
+    ) => {
+      const row = document.createElement('label');
+      row.className = 'tune-row';
+      const span = document.createElement('span');
+      span.textContent = label;
+      const input = document.createElement('input');
+      input.type = 'range';
+      input.min = '0.2';
+      input.max = '3';
+      input.step = '0.1';
+      input.value = String(value);
+      input.addEventListener('input', () => onInput(Number(input.value)));
+      row.appendChild(span);
+      row.appendChild(input);
+      tuning.appendChild(row);
+    };
+    addTune(t('optLookSens'), state.lookSensitivity, (v) => this.cb.onLookSensitivity(v));
+    addTune(t('optZoomSens'), state.zoomSensitivity, (v) => this.cb.onZoomSensitivity(v));
+    this.panelEl.appendChild(tuning);
+
     // scheda corpo
     this.infoEl = document.createElement('div');
     this.infoEl.className = 'info-card';
@@ -682,405 +667,6 @@ export class Ui {
     this.searchInput.select();
   }
 
-  private buildTimeline(state: UiState): void {
-    this.timelineEl.innerHTML = '';
-    const row1 = document.createElement('div');
-    row1.className = 'tl-row';
-
-    this.playBtn = document.createElement('button');
-    this.playBtn.className = 'tl-btn play';
-    this.playBtn.addEventListener('click', () => this.cb.onPlayPause());
-    row1.appendChild(this.playBtn);
-
-    const dateLabel = document.createElement('label');
-    dateLabel.className = 'tl-field';
-    const span = document.createElement('span');
-    span.textContent = t('tlDateLabel');
-    dateLabel.appendChild(span);
-    this.dateInput = document.createElement('input');
-    this.dateInput.type = 'datetime-local';
-    this.dateInput.step = '1';
-    this.dateInput.min = '0001-01-01T00:00:00';
-    this.dateInput.max = '4000-12-31T23:59:59';
-    this.dateInput.className = 'date-input';
-    this.dateInput.setAttribute('aria-label', t('tlDateLabel'));
-    dateLabel.appendChild(this.dateInput);
-    row1.appendChild(dateLabel);
-
-    const applyBtn = document.createElement('button');
-    applyBtn.className = 'tl-btn';
-    applyBtn.textContent = t('tlGo');
-    applyBtn.addEventListener('click', () => this.applyDate());
-    row1.appendChild(applyBtn);
-    this.dateInput.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter') this.applyDate();
-    });
-
-    const nowBtn = document.createElement('button');
-    nowBtn.className = 'tl-btn';
-    nowBtn.textContent = t('tlNow');
-    nowBtn.addEventListener('click', () => this.cb.onNow());
-    row1.appendChild(nowBtn);
-
-    const rateWrap = document.createElement('div');
-    rateWrap.className = 'tl-rate';
-    this.slider = document.createElement('input');
-    this.slider.type = 'range';
-    this.slider.min = '0';
-    this.slider.max = '1000';
-    this.slider.step = '1';
-    this.slider.className = 'rate-slider';
-    this.slider.value = String(rateToSlider(state.rate));
-    this.slider.addEventListener('input', () => {
-      const rate = sliderToRate(Number(this.slider.value));
-      this.setRate(rate);
-      this.cb.onRate(rate);
-    });
-    this.rateLabel = document.createElement('span');
-    this.rateLabel.className = 'rate-label';
-    rateWrap.appendChild(this.slider);
-    rateWrap.appendChild(this.rateLabel);
-    row1.appendChild(rateWrap);
-    this.timelineEl.appendChild(row1);
-    this.buildScrubber();
-
-    const row2 = document.createElement('div');
-    row2.className = 'tl-row tl-row2';
-    const presetsLabel = document.createElement('span');
-    presetsLabel.className = 'tl-hint';
-    presetsLabel.textContent = `${t('tlRateLabel')}:`;
-    row2.appendChild(presetsLabel);
-    for (const p of RATE_PRESETS) {
-      const b = document.createElement('button');
-      b.className = 'tl-btn preset';
-      b.textContent = t(p.labelKey as StringKey);
-      b.dataset.rate = String(p.rate);
-      b.addEventListener('click', () => {
-        this.setRate(p.rate);
-        this.cb.onRate(p.rate);
-      });
-      row2.appendChild(b);
-      this.rateBtns.set(p.rate, b);
-    }
-
-    const eventsLabel = document.createElement('span');
-    eventsLabel.className = 'tl-hint tl-events-label';
-    eventsLabel.textContent = `${t('tlEvents')}:`;
-    row2.appendChild(eventsLabel);
-    for (const [kind, label] of [
-      ['solar', t('tlNextSolarEclipse')],
-      ['lunar', t('tlNextLunarEclipse')],
-    ] as const) {
-      const b = document.createElement('button');
-      b.className = 'tl-btn eclipse';
-      b.textContent = label;
-      b.addEventListener('click', () => this.cb.onEclipse(kind));
-      row2.appendChild(b);
-    }
-    this.timelineEl.appendChild(row2);
-  }
-
-  private buildScrubber(): void {
-    const row = document.createElement('div');
-    row.className = 'tl-row tl-row-scrub';
-
-    const prev = document.createElement('button');
-    prev.type = 'button';
-    prev.className = 'tl-btn tl-step';
-    prev.textContent = '⏮';
-    prev.title = t('tlPrevEvent');
-    prev.setAttribute('aria-label', t('tlPrevEvent'));
-    prev.addEventListener('click', () => this.stepEvent(-1));
-    this.scrubPrevBtn = prev;
-    row.appendChild(prev);
-
-    const wrap = document.createElement('div');
-    wrap.className = 'scrub-wrap';
-    const track = document.createElement('div');
-    track.className = 'scrub-track';
-    const fill = document.createElement('div');
-    fill.className = 'scrub-fill';
-    track.appendChild(fill);
-    wrap.appendChild(track);
-
-    const markers = document.createElement('div');
-    markers.className = 'scrub-markers';
-    wrap.appendChild(markers);
-    this.scrubMarkersEl = markers;
-    this.scrubFill = fill;
-
-    const input = document.createElement('input');
-    input.type = 'range';
-    input.className = 'scrub-input';
-    input.min = '0';
-    input.max = '1000';
-    input.step = '1';
-    input.title = t('tlScrubTitle');
-    input.setAttribute('aria-label', 'Posizione nella finestra temporale');
-    input.setAttribute('aria-describedby', 'scrub-help');
-    const endDrag = () => {
-      if (!this.scrubDragging) return;
-      this.scrubDragging = false;
-      if (this.scrubEventsDirty) {
-        this.scrubEventsDirty = false;
-        this.refreshScrubEvents(true);
-      }
-    };
-    input.addEventListener('pointerdown', () => {
-      this.scrubDragging = true;
-    });
-    input.addEventListener('pointerup', endDrag);
-    input.addEventListener('pointercancel', endDrag);
-    input.addEventListener('blur', endDrag);
-    window.addEventListener('pointerup', endDrag);
-    input.addEventListener('input', () => {
-      const span = this.scrubEndMs - this.scrubStartMs;
-      const frac = Number(input.value) / 1000;
-      const raw = this.scrubStartMs + frac * span;
-      const snapped = this.snapScrub(raw);
-      // Trascinando oltre il bordo la finestra scorre con la data.
-      if (this.scrubDragging && (frac <= 0.02 || frac >= 0.98)) {
-        this.recenterScrub(snapped, true);
-      } else {
-        this.paintScrub(snapped);
-      }
-      this.cb.onScrub(new Date(snapped));
-    });
-    wrap.appendChild(input);
-    this.scrubInput = input;
-    row.appendChild(wrap);
-
-    const next = document.createElement('button');
-    next.type = 'button';
-    next.className = 'tl-btn tl-step';
-    next.textContent = '⏭';
-    next.title = t('tlNextEvent');
-    next.setAttribute('aria-label', t('tlNextEvent'));
-    next.addEventListener('click', () => this.stepEvent(1));
-    this.scrubNextBtn = next;
-    row.appendChild(next);
-
-    const winLabel = document.createElement('label');
-    winLabel.className = 'tl-field tl-window';
-    const winText = document.createElement('span');
-    winText.textContent = t('tlWindow');
-    winLabel.appendChild(winText);
-    const sel = document.createElement('select');
-    sel.className = 'tl-select';
-    sel.setAttribute('aria-label', t('tlWindow'));
-    for (const w of SCRUB_WINDOWS) {
-      const opt = document.createElement('option');
-      opt.value = String(w.days);
-      opt.textContent = t(w.key);
-      sel.appendChild(opt);
-    }
-    sel.value = String(this.scrubWindowDays);
-    sel.addEventListener('change', () => {
-      this.scrubWindowDays = Number(sel.value) || 365.25;
-      this.recenterScrub(this.scrubCurrentMs, true);
-    });
-    winLabel.appendChild(sel);
-    row.appendChild(winLabel);
-
-    const help = document.createElement('span');
-    help.id = 'scrub-help';
-    help.className = 'sr-only';
-    help.textContent = t('tlScrubTitle');
-    row.appendChild(help);
-
-    this.timelineEl.appendChild(row);
-    this.recenterScrub(Date.now(), true);
-  }
-
-  private recenterScrub(centerMs: number, force: boolean): void {
-    const span = this.scrubWindowDays * 2 * DAY_MS;
-    let start = centerMs - span / 2;
-    let end = centerMs + span / 2;
-    if (start < SimClock.MIN_MS) {
-      start = SimClock.MIN_MS;
-      end = Math.min(SimClock.MAX_MS, start + span);
-    }
-    if (end > SimClock.MAX_MS) {
-      end = SimClock.MAX_MS;
-      start = Math.max(SimClock.MIN_MS, end - span);
-    }
-    this.scrubStartMs = start;
-    this.scrubEndMs = end;
-    this.paintScrub(centerMs);
-    this.refreshScrubEvents(force);
-  }
-
-  private paintScrub(ms: number): void {
-    const span = this.scrubEndMs - this.scrubStartMs;
-    const frac = span > 0 ? Math.max(0, Math.min(1, (ms - this.scrubStartMs) / span)) : 0;
-    this.scrubCurrentMs = ms;
-    const width = `${(frac * 100).toFixed(2)}%`;
-    if (this.scrubFill.style.width !== width) this.scrubFill.style.width = width;
-    const val = String(Math.round(frac * 1000));
-    if (this.scrubInput.value !== val) this.scrubInput.value = val;
-    const aria = `${EVENT_DATE_FMT.format(new Date(ms))} UTC`;
-    if (this.scrubInput.getAttribute('aria-valuetext') !== aria) {
-      this.scrubInput.setAttribute('aria-valuetext', aria);
-    }
-    this.updateStepButtons();
-  }
-
-  private updateStepButtons(): void {
-    if (!this.scrubPrevBtn || !this.scrubNextBtn) return;
-    const t = this.scrubCurrentMs;
-    let hasPrev = false;
-    let hasNext = false;
-    for (const ev of this.scrubEvents) {
-      if (ev.timeMs < t - 1000) hasPrev = true;
-      else if (ev.timeMs > t + 1000) hasNext = true;
-    }
-    if (this.scrubPrevBtn.disabled !== !hasPrev) this.scrubPrevBtn.disabled = !hasPrev;
-    if (this.scrubNextBtn.disabled !== !hasNext) this.scrubNextBtn.disabled = !hasNext;
-  }
-
-  private initEventsWorker(): void {
-    if (typeof Worker === 'undefined') {
-      this.eventsWorkerFailed = true;
-      return;
-    }
-    try {
-      this.eventsWorker = new Worker(new URL('../workers/events.worker.ts', import.meta.url), {
-        type: 'module',
-      });
-      this.eventsWorker.onmessage = (ev: MessageEvent<EventsResponse>) => {
-        const data = ev.data;
-        if (!data || data.id !== this.eventsReqId) return;
-        if (data.error || !data.events) {
-          this.disableEventsWorker();
-          return;
-        }
-        this.scrubEvents = data.events;
-        this.renderScrubMarkers();
-      };
-      this.eventsWorker.onerror = () => this.disableEventsWorker();
-    } catch {
-      this.eventsWorkerFailed = true;
-    }
-  }
-
-  private disableEventsWorker(): void {
-    this.eventsWorkerFailed = true;
-    this.eventsWorker?.terminate();
-    this.eventsWorker = null;
-    // Riprova in modo sincrono sulla finestra corrente.
-    if (this.scrubStartMs < this.scrubEndMs) this.refreshScrubEvents(true);
-  }
-
-  private refreshScrubEvents(force: boolean): void {
-    const start = this.scrubStartMs;
-    const end = this.scrubEndMs;
-    const key = `${Math.round(start)}:${Math.round(end)}`;
-    if (!force && key === this.scrubEventsKey) return;
-    if (this.scrubDragging) {
-      this.scrubEventsDirty = true;
-      return;
-    }
-    this.scrubEventsKey = key;
-    const reqId = ++this.eventsReqId;
-    window.clearTimeout(this.scrubRefreshTimer);
-    if (this.eventsWorker && !this.eventsWorkerFailed) {
-      const req: EventsRequest = { id: reqId, startMs: start, endMs: end, maxEvents: 400 };
-      this.eventsWorker.postMessage(req);
-      return;
-    }
-    this.scrubRefreshTimer = window.setTimeout(() => {
-      if (reqId !== this.eventsReqId || this.scrubStartMs !== start || this.scrubEndMs !== end) return;
-      try {
-        this.scrubEvents = timelineEventsInRange(new Date(start), new Date(end), 400);
-      } catch {
-        this.scrubEvents = [];
-      }
-      this.renderScrubMarkers();
-    }, 0);
-  }
-
-  private renderScrubMarkers(): void {
-    this.scrubMarkersEl.textContent = '';
-    this.updateStepButtons();
-    const span = this.scrubEndMs - this.scrubStartMs;
-    if (!(span > 0)) return;
-    const buttons: HTMLButtonElement[] = [];
-    for (const ev of this.scrubEvents) {
-      if (ev.timeMs < this.scrubStartMs || ev.timeMs > this.scrubEndMs) continue;
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = `scrub-marker ${ev.kind}`;
-      b.style.left = `${(((ev.timeMs - this.scrubStartMs) / span) * 100).toFixed(3)}%`;
-      const label = `${ev.label} · ${EVENT_DATE_FMT.format(ev.date)} UTC`;
-      b.title = label;
-      b.setAttribute('aria-label', label);
-      b.tabIndex = buttons.length === 0 ? 0 : -1;
-      b.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        this.paintScrub(ev.timeMs);
-        this.cb.onTimelineEvent(ev);
-      });
-      b.addEventListener('focus', () => {
-        for (const other of buttons) other.tabIndex = other === b ? 0 : -1;
-      });
-      this.scrubMarkersEl.appendChild(b);
-      buttons.push(b);
-    }
-    this.scrubMarkersEl.onkeydown = (e) => {
-      if (!buttons.length) return;
-      const idx = buttons.indexOf(document.activeElement as HTMLButtonElement);
-      if (idx < 0) return;
-      let next = idx;
-      if (e.key === 'ArrowRight') next = Math.min(buttons.length - 1, idx + 1);
-      else if (e.key === 'ArrowLeft') next = Math.max(0, idx - 1);
-      else if (e.key === 'Home') next = 0;
-      else if (e.key === 'End') next = buttons.length - 1;
-      else return;
-      e.preventDefault();
-      buttons[next].focus();
-    };
-  }
-
-  private snapScrub(rawMs: number): number {
-    const span = this.scrubEndMs - this.scrubStartMs;
-    const tolerance = Math.min(7 * DAY_MS, span * 0.008);
-    let best = rawMs;
-    let bestDelta = tolerance;
-    for (const ev of this.scrubEvents) {
-      const d = Math.abs(ev.timeMs - rawMs);
-      if (d < bestDelta) {
-        best = ev.timeMs;
-        bestDelta = d;
-      }
-    }
-    return best;
-  }
-
-  private stepEvent(dir: -1 | 1): void {
-    const t = this.scrubCurrentMs;
-    let best: TimelineEvent | null = null;
-    for (const ev of this.scrubEvents) {
-      if (dir > 0 ? ev.timeMs > t + 1000 : ev.timeMs < t - 1000) {
-        if (!best || (dir > 0 ? ev.timeMs < best.timeMs : ev.timeMs > best.timeMs)) {
-          best = ev;
-        }
-      }
-    }
-    if (!best) return;
-    this.paintScrub(best.timeMs);
-    this.cb.onTimelineEvent(best);
-  }
-
-  private applyDate(): void {
-    const v = this.dateInput.value;
-    if (!v) return;
-    const iso = v.length === 16 ? `${v}:00Z` : `${v}Z`;
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return;
-    this.cb.onSeek(d);
-  }
-
   setFocus(id: string): void {
     this.focusId = id;
     for (const [bid, btn] of this.bodyButtons) {
@@ -1101,17 +687,16 @@ export class Ui {
     this.ensureButtonVisible(active);
   }
 
+  setDate(date: Date): void {
+    this.timeline.setDate(date);
+  }
+
   setPaused(paused: boolean): void {
-    this.setText(this.playBtn, paused ? `▶ ${t('tlPlay')}` : `⏸ ${t('tlPause')}`);
-    this.playBtn.classList.toggle('paused', paused);
+    this.timeline.setPaused(paused);
   }
 
   setRate(rate: number): void {
-    if (document.activeElement !== this.slider) this.slider.value = String(rateToSlider(rate));
-    this.setText(this.rateLabel, formatRate(rate));
-    for (const [r, b] of this.rateBtns) {
-      b.classList.toggle('active', Math.abs(r - rate) / Math.max(r, 1) < 0.005);
-    }
+    this.timeline.setRate(rate);
   }
 
   setFreeFly(on: boolean): void {
@@ -1140,34 +725,12 @@ export class Ui {
     if (input) input.checked = on;
   }
 
-  setDate(date: Date): void {
-    const t = date.getTime();
-    this.scrubCurrentMs = t;
-    if (this.scrubInput && !this.scrubDragging) {
-      if (t < this.scrubStartMs || t > this.scrubEndMs) {
-        this.recenterScrub(t, false);
-      } else {
-        this.paintScrub(t);
-      }
-    }
-    if (document.activeElement === this.dateInput) return;
-    const v = date.toISOString().slice(0, 19);
-    if (this.dateInput.value !== v) this.dateInput.value = v;
+  updateHud(d: HudData): void {
+    this.hud.update(d);
   }
 
-  updateHud(d: HudData): void {
-    this.setText(this.hudFocusEl, d.focusName);
-    this.setText(this.hudDateEl, `${DATE_FMT.format(d.date)} UTC`);
-    this.setText(
-      this.hudRateEl,
-      d.paused ? `⏸ ${t('hudPaused')} · ${formatRate(d.rate)}` : `▶ ${formatRate(d.rate)}`,
-    );
-    this.setText(
-      this.hudScaleEl,
-      d.realScale ? t('scaleReal') : t('scaleCompressed'),
-    );
-    const dist = d.camDist > 0 && d.camDist < 0.01 ? IT_SMALL.format(d.camDist) : IT_NUM.format(d.camDist);
-    this.setText(this.hudCamEl, `${t('hudDistance')}: ${dist} u`);
+  updateDataPanel(d: DataPanelData): void {
+    this.dataPanel.update(d);
   }
 
   updateInfo(d: InfoData): void {
@@ -1180,27 +743,24 @@ export class Ui {
       }
     } else {
       if (d.sunDistAU !== undefined) {
-        rows.push(`<div class="info-row"><span>${t('hudSunDistance')}</span><b>${IT_NUM.format(d.sunDistAU)} UA · ${IT_INT.format(d.sunDistAU * 149597870.7)} km</b></div>`);
+        rows.push(`<div class="info-row"><span>${t('hudSunDistance')}</span><b>${fmtDistance(d.sunDistAU)}</b></div>`);
       }
-      if (d.earthDistAU !== undefined && d.earthDistAU !== null && d.name !== 'Terra') {
-        const dist = d.earthDistAU < 0.01
-          ? `${IT_INT.format(d.earthDistAU * 149597870.7)} km`
-          : `${IT_NUM.format(d.earthDistAU)} UA`;
+      if (d.earthDistAU !== undefined && d.earthDistAU !== null && d.id !== 'earth') {
+        const dist =
+          d.earthDistAU < 0.01
+            ? `${formatInt(d.earthDistAU * 149597870.7)} km`
+            : fmtDistanceAU(d.earthDistAU);
         rows.push(`<div class="info-row"><span>${t('infoEarthDistance')}</span><b>${dist}</b></div>`);
       }
       if (d.radiusKm !== undefined) {
-        rows.push(`<div class="info-row"><span>${t('infoRadius')}</span><b>${IT_INT.format(d.radiusKm)} km</b></div>`);
+        rows.push(`<div class="info-row"><span>${t('infoRadius')}</span><b>${formatInt(d.radiusKm)} km</b></div>`);
       }
       if (d.periodDays !== undefined && d.periodDays > 0) {
-        const years = d.periodDays / 365.25;
-        const per =
-          d.periodDays >= 365
-            ? `${IT_NUM.format(years)} anni (${IT_NUM.format(d.periodDays)} g)`
-            : `${IT_NUM.format(d.periodDays)} g`;
+        const per = d.periodDays >= 365 ? fmtPeriodYearsDays(d.periodDays) : fmtPeriod(d.periodDays);
         rows.push(`<div class="info-row"><span>${t('infoPeriod')}</span><b>${per}</b></div>`);
       }
       if (d.rotationHours) {
-        rows.push(`<div class="info-row"><span>${t('infoRotation')}</span><b>${IT_NUM.format(d.rotationHours)} h</b></div>`);
+        rows.push(`<div class="info-row"><span>${t('infoRotation')}</span><b>${fmtRotation(d.rotationHours)}</b></div>`);
       }
     }
     const html = `

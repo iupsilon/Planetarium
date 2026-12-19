@@ -2,22 +2,12 @@
 
 import * as THREE from 'three';
 import { BODIES, getBody, type BodyDef } from '../core/bodies';
-import {
-  COMETS,
-  sampleCometOrbitEqjAU,
-  type CometDef,
-} from '../core/comets';
-import {
-  SATELLITES,
-  sampleSatelliteOrbit,
-  type SatDef,
-  type SatellitePropagation,
-} from '../core/satellites';
+import { sampleCometOrbitEqjAU } from '../core/comets';
+import { sampleSatelliteOrbit } from '../core/satellites';
 import {
   bodyHelioEqj,
   earthIlluminationFromMoon,
   gmstRadians,
-  len3,
   moonIllumination,
   moonOffsetEqj,
   orbitalPeriodDays,
@@ -35,20 +25,28 @@ import {
 } from '../core/scale';
 import {
   ATMOSPHERE_FRAG,
-  EARTH_FRAG,
   GLOW_FRAG,
   GLOW_VERT,
-  MOON_FRAG,
-  PLANET_FRAG,
   PLANET_VERT,
   RING_FRAG,
   RING_VERT,
-  STAR_FRAG,
-  STAR_VERT,
-  SUN_FRAG,
 } from './shaders';
+import { createBodyMaterial } from './materials';
 import { type TextureSet, makeGlowTexture } from './textures';
 import { MinorBelts } from './minorBelts';
+import { OrbitBatch, type OrbitBatchSource } from './orbitBatch';
+import {
+  ORBIT_SAMPLES,
+  buildExtras,
+  buildStars,
+  createOrbitLine,
+  createSunGlow,
+  poleQuaternion,
+  updateCometTail,
+} from './environment';
+import type { BodyNode } from './types';
+
+export type { BodyNode, SatelliteRuntimeState } from './types';
 
 export interface SolarSystemOptions {
   mode: ScaleMode;
@@ -61,61 +59,6 @@ export interface SolarSystemOptions {
   minorBelts: boolean;
 }
 
-export interface SatelliteRuntimeState {
-  altitudeKm: number;
-  speedKmS: number;
-  periodMin: number;
-  epoch: Date;
-  tleAgeDays: number;
-  mode: SatellitePropagation;
-  ok: boolean;
-}
-
-export interface BodyNode {
-  def: BodyDef;
-  group: THREE.Group;
-  mesh: THREE.Mesh;
-  material: THREE.ShaderMaterial | THREE.MeshBasicMaterial;
-  radius: number;
-  pos: THREE.Vector3; // posizione di scena corrente (eliocentrica, unità scena)
-  renderPos: THREE.Vector3; // posizione relativa al floating origin per il rendering
-  helioEqjAU: Vec3;
-  orbitLine?: THREE.Line;
-  ringMesh?: THREE.Mesh;
-  atmosphereMesh?: THREE.Mesh;
-  glowColor?: THREE.Color;
-  glowSize?: number;
-  glowIndex?: number;
-  detail?: number;
-  satDef?: SatDef;
-  cometDef?: CometDef;
-  tailGroup?: THREE.Group;
-  tailIon?: THREE.Mesh;
-  tailDust?: THREE.Mesh;
-  satState?: SatelliteRuntimeState;
-  satOk?: boolean;
-  tintQuat: THREE.Quaternion;
-  orbitEpochMs?: number;
-  orbitMode?: ScaleMode;
-}
-
-const ORBIT_COLORS: Record<string, number> = {
-  mercury: 0x9aa4b2,
-  venus: 0xd9c08a,
-  earth: 0x4f9dff,
-  mars: 0xd97a55,
-  jupiter: 0xd9aa70,
-  saturn: 0xe0cc8c,
-  uranus: 0x7fd6e0,
-  neptune: 0x5c8cff,
-  pluto: 0xbba0d8,
-  ceres: 0xa9b9b0,
-  eris: 0xb0a4d8,
-  makemake: 0xd8a6b8,
-  haumea: 0xa6c9cc,
-};
-
-const ORBIT_SAMPLES = 128;
 const OUTER_ORBIT_SAMPLES = 64;
 const MOON_ORBIT_SAMPLES = 72;
 const PLANET_ORBIT_REFRESH_DAYS = 36525; // 100 anni: l'ellisse varia in modo trascurabile
@@ -123,6 +66,9 @@ const MOON_ORBIT_REFRESH_DAYS = 0.5;
 const SAT_ORBIT_SAMPLES = 72;
 const SAT_ORBIT_REFRESH_DAYS = 0.5;
 const ORBIT_BUILD_BUDGET_MS = 4;
+const SAT_UP = new THREE.Vector3(0, 1, 0);
+const _satDir = new THREE.Vector3();
+const _satQuat = new THREE.Quaternion();
 const OUTER_PLANETS = new Set(['jupiter', 'saturn', 'uranus', 'neptune', 'pluto']);
 
 interface OrbitBuildJob {
@@ -160,6 +106,8 @@ export class SolarSystem {
   private satOrbitCursor = 0;
   private orbitPending = false;
   private orbitDirty = false;
+  private orbitBatchDirty = true;
+  private orbitBatch!: OrbitBatch;
   private satOrbitsPending = false;
   private orbitJob: OrbitBuildJob | null = null;
   // LOD sferico: alta solo quando il corpo e' grande a schermo, bassa per i
@@ -190,79 +138,25 @@ export class SolarSystem {
     this.minorBeltsOn = opts.minorBelts;
     this.glowTexture = makeGlowTexture();
 
-    this.buildStars();
+    buildStars(this.scene);
     this.buildBodies();
-    this.buildExtras();
+    for (const node of buildExtras(this.scene, this.sphereGeos[0])) {
+      this.nodes.set(node.def.id, node);
+      if (node.glowColor) this.glowNodes.push(node);
+    }
+    this.buildOrbitBatch();
     this.buildGlowPoints();
     this.scene.add(this.belts.group);
     this.belts.setVisible(this.minorBeltsOn);
-    this.sunGlow = this.buildSunGlow();
+    this.sunGlow = createSunGlow(this.scene, this.glowTexture);
     this.applyScale();
-  }
-
-  private buildStars(): void {
-    const count = 6000;
-    const geo = new THREE.BufferGeometry();
-    const pos = new Float32Array(count * 3);
-    const col = new Float32Array(count * 3);
-    const size = new Float32Array(count);
-    let seed = 1337;
-    const rnd = (): number => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
-    };
-    for (let i = 0; i < count; i++) {
-      const u = rnd() * 2 - 1;
-      const th = rnd() * Math.PI * 2;
-      const r = Math.sqrt(1 - u * u);
-      const R = 50000;
-      pos[i * 3] = Math.cos(th) * r * R;
-      pos[i * 3 + 1] = u * R;
-      pos[i * 3 + 2] = Math.sin(th) * r * R;
-      const temp = rnd();
-      const c = new THREE.Color().setHSL(temp < 0.5 ? 0.58 : 0.09, 0.35 + rnd() * 0.3, 0.75 + rnd() * 0.25);
-      col[i * 3] = c.r;
-      col[i * 3 + 1] = c.g;
-      col[i * 3 + 2] = c.b;
-      size[i] = 1.0 + Math.pow(rnd(), 6) * 2.6;
-    }
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('starColor', new THREE.BufferAttribute(col, 3));
-    geo.setAttribute('size', new THREE.BufferAttribute(size, 1));
-    const mat = new THREE.ShaderMaterial({
-      vertexShader: STAR_VERT,
-      fragmentShader: STAR_FRAG,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const points = new THREE.Points(geo, mat);
-    points.name = 'stars';
-    points.frustumCulled = false;
-    this.scene.add(points);
-  }
-
-  private buildSunGlow(): THREE.Sprite {
-    const mat = new THREE.SpriteMaterial({
-      map: this.glowTexture,
-      color: 0xffffff,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      depthTest: true,
-      opacity: 0.85,
-    });
-    const sprite = new THREE.Sprite(mat);
-    sprite.renderOrder = -1;
-    this.scene.add(sprite);
-    return sprite;
   }
 
   private buildBodies(): void {
     for (const def of BODIES) {
       const group = new THREE.Group();
       group.name = def.id;
-      const material = this.makeMaterial(def);
+      const material = createBodyMaterial(def, this.textures);
       const mesh = new THREE.Mesh(this.sphereGeos[0], material);
       mesh.frustumCulled = false;
       mesh.userData.bodyId = def.id;
@@ -327,114 +221,39 @@ export class SolarSystem {
         helioEqjAU: { x: 0, y: 0, z: 0 },
         atmosphereMesh,
         ringMesh,
-        tintQuat: this.poleQuaternion(def),
+        tintQuat: poleQuaternion(def),
       };
       this.nodes.set(def.id, node);
-      this.buildOrbitLine(node);
+      createOrbitLine(node, this.scene);
     }
   }
 
-  /** Satelliti artificiali e comete: nodi extra con proprie orbite/effemeridi. */
-  private buildExtras(): void {
-    const addExtra = (
-      def: BodyDef,
-      color: THREE.Color,
-      glowColor: THREE.Color | null,
-      satDef?: SatDef,
-      cometDef?: CometDef,
-    ) => {
-      const group = new THREE.Group();
-      group.name = def.id;
-      const material = new THREE.MeshBasicMaterial({ color });
-      const mesh = new THREE.Mesh(this.sphereGeos[0], material);
-      mesh.frustumCulled = false;
-      mesh.userData.bodyId = def.id;
-      group.add(mesh);
-
-      // Code delle comete: due coni additivi orientati dal Sole verso la cometa.
-      // Ionica (blu, sottile) e polverosa (calda, più larga e corta).
-      let tailGroup: THREE.Group | undefined;
-      let tailIon: THREE.Mesh | undefined;
-      let tailDust: THREE.Mesh | undefined;
-      if (cometDef) {
-        const makeTail = (color: number, opacity: number): THREE.Mesh => {
-          const geo = new THREE.CylinderGeometry(1, 0.07, 1, 16, 1, true);
-          const mat = new THREE.MeshBasicMaterial({
-            color,
-            transparent: true,
-            opacity,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-            side: THREE.DoubleSide,
-          });
-          const mesh = new THREE.Mesh(geo, mat);
-          mesh.frustumCulled = false;
-          mesh.renderOrder = 3;
-          return mesh;
-        };
-        tailIon = makeTail(0x8fd4ff, 0.42);
-        tailDust = makeTail(0xffd39a, 0.28);
-        tailGroup = new THREE.Group();
-        tailGroup.add(tailIon, tailDust);
-        group.add(tailGroup);
-      }
-
-      this.scene.add(group);
-      const node: BodyNode = {
-        def,
-        group,
-        mesh,
-        material,
-        radius: 1,
-        pos: new THREE.Vector3(),
-        renderPos: new THREE.Vector3(),
-        helioEqjAU: { x: 0, y: 0, z: 0 },
-        glowColor: glowColor ?? undefined,
-        satDef,
-        cometDef,
-        tailGroup,
-        tailIon,
-        tailDust,
-        tintQuat: new THREE.Quaternion(),
-      };
-      this.nodes.set(def.id, node);
-      if (node.glowColor) this.glowNodes.push(node);
-      this.buildOrbitLine(node);
-    };
-
-    for (const sat of SATELLITES) {
-      const color = new THREE.Color(sat.color);
-      addExtra(
-        {
-          id: sat.id,
-          name: sat.name,
-          kind: 'satellite',
-          parent: 'earth',
-          radiusKm: 0.1,
-          model: 'tle',
-          approximate: true,
-        },
-        color,
-        color,
-        sat,
-      );
+  /** Un'unica LineSegments per tutte le orbite eliocentriche visibili. */
+  private buildOrbitBatch(): void {
+    let capacity = 0;
+    for (const node of this.nodes.values()) {
+      if (!node.orbitLine || this.isLocalOrbit(node)) continue;
+      const attr = node.orbitLine.geometry.getAttribute('position');
+      capacity += attr.count * 2;
     }
-    for (const comet of COMETS) {
-      addExtra(
-        {
-          id: comet.id,
-          name: comet.name,
-          kind: 'comet',
-          radiusKm: 5,
-          model: 'comet-kepler',
-          approximate: true,
-        },
-        new THREE.Color(0xdff4ff),
-        new THREE.Color(comet.color),
-        undefined,
-        comet,
-      );
+    this.orbitBatch = new OrbitBatch(capacity);
+    this.scene.add(this.orbitBatch.object);
+  }
+
+  private isLocalOrbit(node: BodyNode): boolean {
+    return node.def.kind === 'moon' || node.def.kind === 'satellite';
+  }
+
+  private syncOrbitBatch(): void {
+    const sources: OrbitBatchSource[] = [];
+    for (const node of this.nodes.values()) {
+      const line = node.orbitLine;
+      if (!line || this.isLocalOrbit(node)) continue;
+      const mat = line.material as THREE.LineBasicMaterial;
+      sources.push({ line, color: mat.color, opacity: mat.opacity });
     }
+    this.orbitBatch.rebuild(sources);
+    this.orbitBatchDirty = false;
   }
 
   /** Glow di satelliti e comete fusi in un unico Points additivo. */
@@ -478,115 +297,6 @@ export class SolarSystem {
     this.scene.add(points);
   }
 
-  /** Quaternione che porta l'asse +Y locale sul polo nord IAU (RA/Dec J2000). */
-  private poleQuaternion(def: BodyDef): THREE.Quaternion {
-    if (def.poleRaDeg !== undefined && def.poleDecDeg !== undefined) {
-      const ra = (def.poleRaDeg * Math.PI) / 180;
-      const dec = (def.poleDecDeg * Math.PI) / 180;
-      const p = eqjToScene({
-        x: Math.cos(dec) * Math.cos(ra),
-        y: Math.cos(dec) * Math.sin(ra),
-        z: Math.sin(dec),
-      });
-      const pole = new THREE.Vector3(p.x, p.y, p.z).normalize();
-      return new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), pole);
-    }
-    return new THREE.Quaternion().setFromAxisAngle(
-      new THREE.Vector3(0, 0, 1),
-      ((def.obliquityDeg ?? 0) * Math.PI) / 180,
-    );
-  }
-
-  private buildOrbitLine(node: BodyNode): void {
-    if (node.def.kind === 'star') return;
-    const minor = node.def.kind === 'asteroid' || node.def.kind === 'kuiper';
-    const count = node.cometDef ? 160 : node.satDef ? 72 : minor ? 96 : ORBIT_SAMPLES;
-    const geo = new THREE.BufferGeometry();
-    const arr = new Float32Array(count * 3);
-    geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
-    const extraColor = node.satDef
-      ? new THREE.Color(node.satDef.color)
-      : node.cometDef
-        ? new THREE.Color(node.cometDef.color)
-        : null;
-    const color = extraColor ? extraColor.getHex() : (ORBIT_COLORS[node.def.id] ?? 0x8a9bb5);
-    const small = node.def.kind === 'moon' || node.satDef;
-    const mat = new THREE.LineBasicMaterial({
-      color,
-      transparent: true,
-      opacity: small ? 0.38 : node.cometDef ? 0.32 : 0.6,
-      depthWrite: false,
-    });
-    const line = new THREE.LineLoop(geo, mat);
-    line.frustumCulled = false;
-    this.scene.add(line);
-    node.orbitLine = line;
-  }
-
-  private makeMaterial(def: BodyDef): THREE.ShaderMaterial {
-    if (def.id === 'sun') {
-      return new THREE.ShaderMaterial({
-        vertexShader: PLANET_VERT,
-        fragmentShader: SUN_FRAG,
-        uniforms: {
-          uMap: { value: this.textures.get(def.texture!) },
-          uBoost: { value: 1.75 },
-        },
-      });
-    }
-    if (def.id === 'earth') {
-      return new THREE.ShaderMaterial({
-        vertexShader: PLANET_VERT,
-        fragmentShader: EARTH_FRAG,
-        uniforms: {
-          uDayMap: { value: this.textures.get('2k_earth_daymap.jpg') },
-          uNightMap: { value: this.textures.get('2k_earth_nightmap.jpg') },
-          uCloudMap: { value: this.textures.get('2k_earth_clouds.jpg') },
-          uSpecMap: { value: this.textures.get('2k_earth_specular_map.jpg') },
-          uEarthPosReal: { value: new THREE.Vector3(1, 0, 0) },
-          uMoonRelReal: { value: new THREE.Vector3(0, 0, 0) },
-          uMoonRadiusReal: { value: 1737.4 / AU_KM },
-          uEarthRadiusReal: { value: 6371 / AU_KM },
-          uMoonLight: { value: 1 },
-          uNightIntensity: { value: 1.0 },
-          uMoonStrength: { value: 1.0 },
-          uClouds: { value: 1.0 },
-        },
-      });
-    }
-    if (def.id === 'moon') {
-      return new THREE.ShaderMaterial({
-        vertexShader: PLANET_VERT,
-        fragmentShader: MOON_FRAG,
-        uniforms: {
-          uMap: { value: this.textures.get('2k_moon.jpg') },
-          uTint: { value: new THREE.Color(1, 1, 1) },
-          uMoonPosReal: { value: new THREE.Vector3(1, 0, 0) },
-          uEarthRelReal: { value: new THREE.Vector3(0, 0, 0) },
-          uEarthRadiusReal: { value: 6371 / AU_KM },
-          uMoonRadiusReal: { value: 1737.4 / AU_KM },
-          uEarthShine: { value: 0.2 },
-        },
-      });
-    }
-    const hasTex = Boolean(def.texture);
-    return new THREE.ShaderMaterial({
-      vertexShader: PLANET_VERT,
-      fragmentShader: PLANET_FRAG,
-      uniforms: {
-        uMap: { value: hasTex ? this.textures.get(def.texture!) : null },
-        uHasMap: { value: hasTex ? 1 : 0 },
-        uTint: { value: new THREE.Color(def.tint ?? '#ffffff') },
-        uColor: { value: new THREE.Color(def.tint ?? '#888888') },
-        uBodyPosReal: { value: new THREE.Vector3(1, 0, 0) },
-        uBodyRadiusReal: { value: def.radiusKm / AU_KM },
-        uAmbient: { value: 0.02 },
-        uOccPosReal: { value: new THREE.Vector3(1, 0, 0) },
-        uOccRadiusReal: { value: 0 },
-      },
-    });
-  }
-
   private applyScale(): void {
     const earthR = displayRadius(6371, this.mode);
     for (const node of this.nodes.values()) {
@@ -600,7 +310,7 @@ export class SolarSystem {
       }
       node.radius = r;
       node.mesh.scale.setScalar(r);
-      if (node.glowColor) node.glowSize = node.satDef ? r * 3 : r * 4.5;
+      if (node.glowColor) node.glowSize = node.satDef ? r * 8 : r * 4.5;
       if (node.atmosphereMesh) node.atmosphereMesh.scale.setScalar(r * 1.022);
       if (node.ringMesh) {
         node.ringMesh.scale.setScalar(r);
@@ -687,6 +397,9 @@ export class SolarSystem {
         show = this.showOrbits;
       }
       if (show && !node.orbitLine.visible) this.orbitDirty = true;
+      if (show !== node.orbitLine.visible && !this.isLocalOrbit(node)) {
+        this.orbitBatchDirty = true;
+      }
       node.orbitLine.visible = show;
     }
   }
@@ -699,7 +412,7 @@ export class SolarSystem {
 
   /** Restano orbite in costruzione a budget cooperativo (es. in pausa). */
   hasPendingWork(): boolean {
-    return this.orbitPending || this.orbitDirty || this.satOrbitsPending;
+    return this.orbitPending || this.orbitDirty || this.satOrbitsPending || this.belts.hasPendingWork();
   }
 
   /** Aggiorna posizioni reali/display, orientamenti, uniform e orbite per l'istante dato. */
@@ -758,6 +471,7 @@ export class SolarSystem {
         const st = snap.satellites.get(node.def.id);
         if (st) {
           this.applySatellitePosition(node, earthNode, earthHelio, st.offsetEqjAU);
+          this.orientSatellite(node);
           node.satOk = true;
           node.group.visible = this.satellitesOn;
           if (focused) {
@@ -780,7 +494,7 @@ export class SolarSystem {
           node.helioEqjAU = p;
           const dp = displayHelio(p, this.mode);
           node.pos.set(dp.x, dp.y, dp.z);
-          this.updateCometTail(node, p);
+          updateCometTail(node, this.nodes.get('sun')!.pos, this.mode, p);
           node.group.visible = this.cometsOn;
         }
       } else if (node.def.kind === 'asteroid' || node.def.kind === 'kuiper') {
@@ -884,6 +598,7 @@ export class SolarSystem {
       this.satOrbitsPending = false;
     }
     this.updateOrbitVisibility();
+    if (this.orbitBatchDirty) this.syncOrbitBatch();
   }
 
   /**
@@ -911,7 +626,7 @@ export class SolarSystem {
     for (const node of this.nodes.values()) {
       node.renderPos.set(node.pos.x - ox, node.pos.y - oy, node.pos.z - oz);
       node.group.position.copy(node.renderPos);
-      if (focalPx > 0 && camera) {
+      if (focalPx > 0 && camera && !node.satDef) {
         const dist = camera.position.distanceTo(node.renderPos);
         const pxRadius = dist > 1e-12 ? (node.radius * focalPx) / dist : focalPx;
         const detail = pxRadius >= 28 ? 0 : pxRadius >= 2.5 ? 1 : 2;
@@ -922,14 +637,10 @@ export class SolarSystem {
           if (node.atmosphereMesh) node.atmosphereMesh.geometry = geo;
         }
       }
-      if (node.orbitLine) {
-        if (node.def.kind === 'moon' || node.def.kind === 'satellite') {
-          // linea locale (luna/satellite): segue il genitore ogni frame
-          const parent = this.nodes.get(node.def.parent!)!;
-          node.orbitLine.position.set(parent.pos.x - ox, parent.pos.y - oy, parent.pos.z - oz);
-        } else if (node.def.kind !== 'star') {
-          node.orbitLine.position.set(-ox, -oy, -oz);
-        }
+      if (node.orbitLine && this.isLocalOrbit(node)) {
+        // linea locale (luna/satellite): segue il genitore ogni frame
+        const parent = this.nodes.get(node.def.parent!)!;
+        node.orbitLine.position.set(parent.pos.x - ox, parent.pos.y - oy, parent.pos.z - oz);
       }
       if (node.glowIndex !== undefined && glowPos && glowSize) {
         const gi = node.glowIndex;
@@ -950,6 +661,7 @@ export class SolarSystem {
       this.glowPoints.visible = anyGlow;
       this.glowPixelHeight.value = pixelHeight && pixelHeight > 0 ? pixelHeight : (viewHeight ?? 800);
     }
+    this.orbitBatch.setOrigin(origin);
     const sun = this.nodes.get('sun')!;
     this.sunGlow.position.copy(sun.renderPos);
     this.belts.setOrigin(origin);
@@ -966,43 +678,14 @@ export class SolarSystem {
     }
   }
 
-  private updateCometTail(node: BodyNode, helio: Vec3): void {
-    if (!node.tailGroup || !node.tailIon || !node.tailDust) return;
+  /** Orienta i pannelli solari verso il Sole (normale locale +Y). */
+  private orientSatellite(node: BodyNode): void {
     const sun = this.nodes.get('sun')!;
-    const dx = node.pos.x - sun.pos.x;
-    const dy = node.pos.y - sun.pos.y;
-    const dz = node.pos.z - sun.pos.z;
-    const dist = Math.hypot(dx, dy, dz);
-    if (!(dist > 1e-9)) {
-      node.tailGroup.visible = false;
-      return;
-    }
-    const rAU = len3(helio);
-    // Attività massima vicino al Sole, svanisce dolcemente tra 3 e 6 UA.
-    const fadeOut = 1 - THREE.MathUtils.smoothstep(rAU, 3, 6);
-    const activity = Math.min(1, Math.pow(1.6 / Math.max(rAU, 0.25), 1.25)) * fadeOut;
-    if (activity < 0.01) {
-      node.tailGroup.visible = false;
-      return;
-    }
-    const dir = new THREE.Vector3(dx / dist, dy / dist, dz / dist);
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-    const baseLen = this.mode === 'real' ? 0.9 : 1.8;
-    const gain = this.mode === 'real' ? 10 : 13;
-    const ionLen = baseLen + activity * gain;
-    const dustLen = ionLen * 0.68;
-    const ionWidth = Math.max(ionLen * 0.045, node.radius * 0.5);
-    const dustWidth = Math.max(dustLen * 0.13, node.radius * 1.0);
-
-    node.tailIon.scale.set(ionWidth, ionLen, ionWidth);
-    node.tailIon.position.copy(dir).multiplyScalar(ionLen * 0.5);
-    node.tailIon.quaternion.copy(q);
-    node.tailDust.scale.set(dustWidth, dustLen, dustWidth);
-    node.tailDust.position.copy(dir).multiplyScalar(dustLen * 0.5);
-    node.tailDust.quaternion.copy(q);
-    (node.tailIon.material as THREE.MeshBasicMaterial).opacity = 0.08 + activity * 0.3;
-    (node.tailDust.material as THREE.MeshBasicMaterial).opacity = 0.04 + activity * 0.16;
-    node.tailGroup.visible = true;
+    _satDir.copy(sun.pos).sub(node.pos);
+    if (_satDir.lengthSq() < 1e-18) return;
+    _satDir.normalize();
+    _satQuat.setFromUnitVectors(SAT_UP, _satDir);
+    node.mesh.quaternion.copy(_satQuat);
   }
 
   private applySatellitePosition(
@@ -1053,6 +736,7 @@ export class SolarSystem {
     attr.needsUpdate = true;
     node.orbitLine!.geometry.setDrawRange(0, n);
     if (n > 0) node.orbitLine!.geometry.computeBoundingSphere();
+    if (!this.isLocalOrbit(node)) this.orbitBatchDirty = true;
   }
 
   /** Orbite di satelliti e comete: comete su richiesta, satelliti uno per frame. */
@@ -1247,6 +931,7 @@ export class SolarSystem {
     if (n > 0) node.orbitLine.geometry.computeBoundingSphere();
     node.orbitEpochMs = job.epochMs;
     node.orbitMode = job.mode;
+    if (!this.isLocalOrbit(node)) this.orbitBatchDirty = true;
   }
 }
 
