@@ -1,92 +1,87 @@
-# Planetarium — Sistema Solare 3D
+# Planetarium — 3D Solar System
 
-Navigatore 3D del sistema solare nel browser: posizioni e fasi reali,
-orbite, satelliti artificiali da TLE, pianeti nani, 12 oggetti minori
-selezionabili, fasce procedurali di asteroidi e Kuiper, code delle comete,
-texture NASA/Solar System Scope, luci notturne della Terra, luce lunare,
-eclissi, anelli di Saturno, pannello «Dati orbitali», time-lapse, timeline
-scrubbabile con marcatori di evento, 15 lingue ed effemeridi/eventi calcolati
-in Web Worker.
+Browser-based 3D Solar System explorer: real positions and phases, orbits,
+artificial satellites from TLE, dwarf planets, 12 selectable minor bodies,
+procedural asteroid and Kuiper belts, comet tails, NASA/Solar System Scope
+textures, Earth night lights, moonlight, eclipses, Saturn's rings, «Orbital
+data» panel, time-lapse, scrubbable timeline with event markers, 15 languages
+and ephemerides/events computed in Web Workers.
 
-**Pagina di documentazione e galleria:** [`docs/index.html`](docs/index.html)
-(servita da Vite su `http://127.0.0.1:5173/docs/`).
+**Documentation and gallery page:** [`docs/index.html`](docs/index.html)
+(served by Vite at `http://127.0.0.1:5173/docs/`).
 
-[![Terra, Sole e pianeti con il pannello Dati orbitali aperto](docs/screenshots/terra-sole-pianeti.jpg)](docs/index.html)
+[![Earth, Sun and planets with the Orbital data panel open](docs/screenshots/terra-sole-pianeti.jpg)](docs/index.html)
 
-## Avvio
+## Getting started
 
 ```sh
 npm install
 npm run dev
 ```
 
-Apri `http://127.0.0.1:5173/`.
+Open `http://127.0.0.1:5173/`.
 
-Altri comandi:
+Other commands:
 
 ```sh
-npm test             # test unitari (Vitest)
-npm run test:e2e     # smoke test browser (Chromium headless via CDP)
-npm run build        # type-check + build statica in dist/
-npm run preview      # anteprima build su http://127.0.0.1:4173/
+npm test             # unit tests (Vitest)
+npm run test:e2e     # browser smoke test (headless Chromium via CDP)
+npm run build        # type-check + static build into dist/
+npm run preview      # preview the build at http://127.0.0.1:4173/
 ```
 
-`npm run test:e2e` richiede Chromium nel PATH (`chromium`) oppure
-`CHROMIUM=/percorso/chrome npm run test:e2e`.
+`npm run test:e2e` requires Chromium in PATH (`chromium`) or
+`CHROMIUM=/path/to/chrome npm run test:e2e`.
 
-## Controlli
+## Controls
 
-- **Orbita**: trascina con il tasto sinistro.
-- **Zoom**: rotella del mouse.
-- **Focus**: clic su un corpo celeste o voce nella lista a sinistra (pianeti, lune,
-  12 oggetti minori tra asteroidi e fascia di Kuiper, satelliti artificiali,
-  comete). Le categorie della lista sono comprimibili con conteggio (pianeti
-  aperti all'avvio); il gruppo del corpo focalizzato si apre e scorre in vista
-  automaticamente. Le orbite degli oggetti minori compaiono solo quando sono
-  focalizzati.
-- **Ricerca corpi**: ` / ` porta il cursore nel campo di ricerca; filtra per nome,
-  id, categoria e gruppo (es. `lune giove`, `satelliti`), apre i gruppi con risultati
-  e indica il conteggio; `Invio` o `↓` entra nel primo risultato, `Esc` pulisce.
-  Nella lista `↑`/`↓`/`Home`/`End` spostano il focus tra le voci visibili.
-- **Pannello**: lista e schede scorrono; opzioni, reset `Vista sistema`, piè di
-  pagina e timeline restano sempre visibili anche senza fullscreen. Sotto i
-  700px il pannello diventa un cassetto apribile da «Corpi».
-- **Dati orbitali**: card in alto a destra, chiusa di default con due valori
-  chiave (e apertura persistita in `localStorage`); aperta mostra distanza dal
-  Sole e dalla Terra, tempo luce, velocità orbitale, diametro apparente,
-  illuminazione, periodo, rotazione, inclinazione assiale, gravità; per i
-  satelliti quota, età ed epoca TLE.
-- **Pan libero**: tasto destro trascinato, oppure `Ctrl`/`Shift` + tasto sinistro.
-- **Volo libero**: `F` per attivare/disattivare; `WASD`/frecce per muoversi,
-  `Q`/`E` per scendere/salire, `Shift` per accelerare, trascina per guardare,
-  `P` per il pointer lock, rotella per avanzare/indietreggiare, `Esc` per
-  uscire.
-- **Tempo**: `Spazio` pausa/riprendi.
-- **Timeline**: trascina la barra per spostarti nel tempo (mette in pausa);
-  trascinando oltre il bordo la finestra scorre con la data. I marcatori
-  indicano eclissi solari (cerchio), eclissi lunari (quadrato) e periheli delle
-  comete (rombo), con aggancio automatico vicino ai marcatori; clic su un
-  marcatore per saltare all'evento con focus sul corpo (riattiva `Comete` se
-  necessario); `⏮`/`⏭` vanno all'evento precedente o successivo; il selettore
-  `Finestra` sceglie l'intervallo visibile (±30 giorni, ±6 mesi, ±1 anno,
-  ±5 anni, ±20 anni).
-- **Orbite**: `O`; **etichette**: `L`; **fasce minori**: toggle `Fasce minori`
-  (fascia principale e fascia di Kuiper procedurali).
-- **Code delle comete**: coda ionica blu e coda di polveri calda orientate
-  lontano dal Sole; l'attività si attenua tra 3 e 6 UA e scompare oltre.
-- **Vista sistema**: pulsante `Vista sistema` nel pannello.
-- **Prossima eclissi**: pulsanti `☀ Prossima eclissi solare` e
-  `🌙 Prossima eclissi lunare` nella timeline; saltano al picco, mettono in pausa
-  e focalizzano Terra o Luna.
+- **Orbit**: drag with the left mouse button.
+- **Zoom**: mouse wheel.
+- **Focus**: click a body or an entry in the left list (planets, moons, 12 minor
+  bodies among asteroids and the Kuiper belt, artificial satellites, comets).
+  List categories are collapsible with counts (planets open at startup); the
+  focused body's group opens and scrolls into view automatically. Orbits of
+  minor bodies appear only when focused.
+- **Body search**: ` / ` moves the cursor to the search field; filters by name,
+  id, category and group (e.g. `moons jupiter`, `satellites`), opens groups with
+  results and shows the count; `Enter` or `↓` enters the first result, `Esc`
+  clears. In the list `↑`/`↓`/`Home`/`End` move focus among visible entries.
+- **Panel**: list and cards scroll; options, `System view` reset button, footer
+  and timeline stay visible even without fullscreen. Below 700px the panel
+  becomes a drawer opened from «Bodies».
+- **Orbital data**: card in the top-right corner, collapsed by default with two
+  key values (open state persisted in `localStorage`); expanded, it shows
+  distance from the Sun and Earth, light time, orbital speed, apparent diameter,
+  illumination, period, rotation, axial tilt and surface gravity; for satellites,
+  altitude, TLE age and epoch.
+- **Free pan**: right-button drag, or `Ctrl`/`Shift` + left button.
+- **Free flight**: `F` toggles it; `WASD`/arrow keys to move, `Q`/`E` to
+  descend/ascend, `Shift` to accelerate, drag to look, `P` for pointer lock,
+  mouse wheel to move forward/backward, `Esc` to exit.
+- **Time**: `Space` pause/resume.
+- **Timeline**: drag the bar to move through time (pauses playback); dragging
+  past the edge scrolls the window with the date. Markers show solar eclipses
+  (circle), lunar eclipses (square) and comet perihelia (diamond), with snapping
+  near markers; click a marker to jump to the event with focus on the body
+  (re-enables `Comets` if needed); `⏮`/`⏭` go to the previous or next event; the
+  `Window` selector chooses the visible range (±30 days, ±6 months, ±1 year,
+  ±5 years, ±20 years).
+- **Orbits**: `O`; **labels**: `L`; **minor belts**: `Minor belts` toggle
+  (procedural main belt and Kuiper belt).
+- **Comet tails**: blue ion tail and warm dust tail pointing away from the Sun;
+  activity fades between 3 and 6 AU and disappears beyond that.
+- **System view**: `System view` button in the panel.
+- **Next eclipse**: `☀ Next solar eclipse` and `🌙 Next lunar eclipse` buttons
+  in the timeline; they jump to the peak, pause and focus Earth or the Moon.
 
-## Stato condiviso via URL
+## Shared state via URL
 
-Parametri supportati: `t` (ISO UTC), `focus` (id corpo, satellite o cometa),
+Supported parameters: `t` (ISO UTC), `focus` (body, satellite or comet id),
 `mode=real`, `rate`, `paused=1`, `orbits=0`, `labels=0`, `clouds=0`, `night=0`,
-`moon=0`, `sats=0`, `comets=0`, `belts=0`, `fly=1`, `lang` (codice locale,
-ha priorità su `localStorage`).
+`moon=0`, `sats=0`, `comets=0`, `belts=0`, `fly=1`, `lang` (locale code,
+takes priority over `localStorage`).
 
-Esempio:
+Example:
 
 ```text
 http://127.0.0.1:5173/?focus=saturn&t=2024-06-21T12:00:00Z&rate=86400
@@ -94,55 +89,54 @@ http://127.0.0.1:5173/?focus=earth&t=2027-08-02T10:06:00Z&paused=1
 http://127.0.0.1:5173/?lang=ar
 ```
 
-## Lingue
+## Languages
 
-Italiano di default, poi `en`, `es`, `fr`, `de`, `pt`, `nl`, `pl`, `ru`,
-`zh-Hans`, `ja`, `ko`, `ar`, `sv`, `tr`. Il selettore è nel pannello sinistro
-(nomi nativi); la scelta è salvata in `localStorage` (`planetarium.locale`) e
-riflessa in `?lang=`, `<html lang>` e `dir` (arabo RTL). I locale non italiani
-sono chunk dinamici; nomi comuni, descrizioni e formati passano da `Intl`,
-mentre i nomi propri restano invariati.
+Italian by default, then `en`, `es`, `fr`, `de`, `pt`, `nl`, `pl`, `ru`,
+`zh-Hans`, `ja`, `ko`, `ar`, `sv`, `tr`. The selector is in the left panel (native
+names); the choice is saved in `localStorage` (`planetarium.locale`) and
+mirrored in `?lang=`, `<html lang>` and `dir` (Arabic RTL). Non-Italian locales
+are dynamic chunks; common names, descriptions and formats use `Intl`, while
+proper names stay unchanged.
 
-## Accuratezza
+## Accuracy
 
-- Sole, pianeti, Luna, Plutone, lune gioviane e satelliti principali:
+- Sun, planets, Moon, Pluto, Jovian moons and major satellites:
   `astronomy-engine` (VSOP87/ELP2000).
-- Pianeti nani e lune minori: elementi kepleriani approssimati, segnati `≈`.
-- Satelliti artificiali: TLE reali (snapshot CelesTrak 2026-12-18) con SGP4
-  entro ±30 giorni dall'epoca; oltre, fallback kepleriano a due corpi dagli
-  elementi medi TLE (marcato nella scheda come `Kepler (TLE oltre 30 g)`).
-- Comete: elementi orbitali JPL SBDB propagati a due corpi; niente perturbazioni
-  planetarie, segnate `≈`.
-- Oggetti minori selezionabili (Vesta, Pallas, Hygiea, Juno, Eros, Psyche, Ida,
-  Bennu, Arrokoth, Quaoar, Orcus, Varuna): elementi kepleriani approssimati
-  J2000, segnati `≈`.
-- Fasce procedurali: 1500 particelle per la fascia principale (2,1–3,3 UA) e
-  1000 per la fascia di Kuiper (30–50 UA), orbite kepleriane a due corpi
-  deterministiche.
-- Effemeridi e SGP4 girano in un Web Worker; se il worker non è disponibile,
-  il client usa un fallback sincrono con cache per data.
-- Scala compressa per leggibilità con toggle `Scala reale` (100 u/AU).
-- Data/ora limitata agli anni 0001–4000 UTC.
+- Dwarf planets and minor moons: approximate Keplerian elements, marked `≈`.
+- Artificial satellites: real TLEs (CelesTrak snapshot 2026-12-18) with SGP4
+  within ±30 days of the epoch; beyond that, two-body Keplerian fallback from
+  mean TLE elements (shown in the info card as `Kepler (TLE beyond 30 d)`).
+- Comets: JPL SBDB orbital elements propagated as two-body orbits; no planetary
+  perturbations, marked `≈`.
+- Selectable minor bodies (Vesta, Pallas, Hygiea, Juno, Eros, Psyche, Ida,
+  Bennu, Arrokoth, Quaoar, Orcus, Varuna): approximate J2000 Keplerian elements,
+  marked `≈`.
+- Procedural belts: 1,500 particles for the main belt (2.1–3.3 AU) and 1,000
+  for the Kuiper belt (30–50 AU), deterministic two-body Keplerian orbits.
+- Ephemerides and SGP4 run in a Web Worker; if the worker is unavailable, the
+  client uses a synchronous fallback with per-date caching.
+- Compressed scale for readability with `Real scale` toggle (100 units/AU).
+- Date/time limited to years 0001–4000 UTC.
 
-## Snapshot
+## Snapshots
 
-Tutte le immagini sono catture reali dell'app in esecuzione; clicca per aprirle
-o visita la [pagina di documentazione](docs/index.html) per la galleria completa.
+All images are real captures of the running app; click to open them, or visit
+the [documentation page](docs/index.html) for the full gallery.
 
 | | |
 | --- | --- |
-| [![Terra giorno e notte](docs/screenshots/terra-giorno-notte.jpg)](docs/screenshots/terra-giorno-notte.jpg) | [![Saturno e i suoi anelli](docs/screenshots/saturno-anelli.jpg)](docs/screenshots/saturno-anelli.jpg) |
-| Terra, terminatore e luci notturne | Saturno e i suoi anelli |
-| [![Giove e le lune galileiane](docs/screenshots/giove-lune.jpg)](docs/screenshots/giove-lune.jpg) | [![Cometa 2P/Encke](docs/screenshots/cometa-encke.jpg)](docs/screenshots/cometa-encke.jpg) |
-| Giove e le lune galileiane | 2P/Encke al perielio |
-| [![Vista d'insieme del Sistema Solare](docs/screenshots/sistema-solare.jpg)](docs/screenshots/sistema-solare.jpg) | [![Terra, Sole e pianeti](docs/screenshots/terra-sole-pianeti.jpg)](docs/screenshots/terra-sole-pianeti.jpg) |
-| Vista d'insieme del Sistema Solare | Terra, Sole e pianeti (2560×1080) |
+| [![Earth day and night](docs/screenshots/terra-giorno-notte.jpg)](docs/screenshots/terra-giorno-notte.jpg) | [![Saturn and its rings](docs/screenshots/saturno-anelli.jpg)](docs/screenshots/saturno-anelli.jpg) |
+| Earth, terminator and night lights | Saturn and its rings |
+| [![Jupiter and the Galilean moons](docs/screenshots/giove-lune.jpg)](docs/screenshots/giove-lune.jpg) | [![Comet 2P/Encke](docs/screenshots/cometa-encke.jpg)](docs/screenshots/cometa-encke.jpg) |
+| Jupiter and the Galilean moons | 2P/Encke at perihelion |
+| [![Solar System overview](docs/screenshots/sistema-solare.jpg)](docs/screenshots/sistema-solare.jpg) | [![Earth, Sun and planets](docs/screenshots/terra-sole-pianeti.jpg)](docs/screenshots/terra-sole-pianeti.jpg) |
+| Solar System overview | Earth, Sun and planets (2560×1080) |
 
-## Documentazione
+## Documentation
 
-- [`docs/index.html`](docs/index.html) — documentazione completa, avvio,
-  controlli, URL, lingue, architettura, accuratezza e galleria snapshot.
-- `docs/00-PIANO.md` — stack, architettura, scelte tecniche.
-- `docs/01-INTERVISTA.md` — domande e default di progetto.
-- `public/textures/` — texture 2k (Solar System Scope, CC BY 4.0) con
-  fallback procedurale offline.
+- [`docs/index.html`](docs/index.html) — complete documentation, getting started,
+  controls, URL state, languages, architecture, accuracy and snapshot gallery.
+- `docs/00-PIANO.md` — stack, architecture, technical choices.
+- `docs/01-INTERVISTA.md` — project questions and defaults.
+- `public/textures/` — 2k textures (Solar System Scope, CC BY 4.0) with offline
+  procedural fallback.
