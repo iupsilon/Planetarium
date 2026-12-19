@@ -28,7 +28,7 @@
         ta.remove();
       }
       const old = btn.textContent;
-      btn.textContent = copied ? 'Copiato' : 'Copia fallita';
+      btn.textContent = copied ? 'Copied' : 'Copy failed';
       window.setTimeout(() => {
         btn.textContent = old;
       }, 1400);
@@ -48,8 +48,8 @@
         opener = a;
         const source = a.querySelector('img');
         img.src = a.href;
-        img.alt = source?.alt || 'Istantanea Planetarium';
-        caption.textContent = a.dataset.caption || 'Istantanea Planetarium';
+        img.alt = source?.alt || 'Planetarium snapshot';
+        caption.textContent = a.dataset.caption || 'Planetarium snapshot';
         link.href = a.href;
         dialog.showModal();
       });
