@@ -256,8 +256,9 @@ export class CameraController {
       const dy = ev.clientY - this.ptrY;
       this.ptrX = ev.clientX;
       this.ptrY = ev.clientY;
-      this.yaw -= dx * 0.0026;
-      this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch - dy * 0.0026));
+      // Trascinamento come OrbitControls: il mondo segue il cursore.
+      this.yaw += dx * 0.0026;
+      this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch + dy * 0.0026));
       this.camera.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ'));
       this.onActivity?.();
     });
