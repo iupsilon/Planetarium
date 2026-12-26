@@ -1,5 +1,9 @@
 # Planetarium — 3D Solar System
 
+## [▶ Try Planetarium live](https://iupsilon.github.io/Planetarium/)
+
+No install needed: the app runs directly in your browser.
+
 Browser-based 3D Solar System explorer: real positions and phases, orbits,
 artificial satellites from TLE, dwarf planets, 12 selectable minor bodies,
 procedural asteroid and Kuiper belts, comet tails, NASA/Solar System Scope
@@ -7,8 +11,8 @@ textures, Earth night lights, moonlight, eclipses, Saturn's rings, «Orbital
 data» panel, time-lapse, scrubbable timeline with event markers, 15 languages
 and ephemerides/events computed in Web Workers.
 
-**Documentation and gallery page:** [`docs/index.html`](docs/index.html)
-(served by Vite at `http://127.0.0.1:5173/docs/`).
+**Live documentation and gallery:** [iupsilon.github.io/Planetarium/docs/](https://iupsilon.github.io/Planetarium/docs/)
+— also available locally at `docs/index.html` (Vite: `http://127.0.0.1:5173/docs/`).
 
 [![Earth, Sun and planets with the Orbital data panel open](docs/screenshots/terra-sole-pianeti.jpg)](docs/index.html)
 
