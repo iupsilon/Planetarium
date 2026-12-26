@@ -84,7 +84,7 @@
               <a class="btn" href="#snapshot">View snapshots</a>
             </div>
             <ul class="hero-badges" aria-label="Key features">
-              <li><strong>35</strong> celestial bodies</li>
+              <li><strong>43</strong> celestial bodies</li>
               <li><strong>10</strong> artificial satellites</li>
               <li><strong>8</strong> comets</li>
               <li><strong>15</strong> languages</li>
@@ -299,7 +299,7 @@
             <span class="icon" aria-hidden="true">☀</span>
             <h3>Complete system</h3>
             <p>
-              Sun, 8 planets, Moon, 8 major moons, 5 dwarf planets, 12 small
+              Sun, 8 planets, Moon, 8 major moons, 5 dwarf planets, 20 small
               bodies, 10 artificial satellites, 8 comets, procedural asteroid and
               Kuiper belts, Saturn's rings and background stars.
             </p>
@@ -320,8 +320,9 @@
               Card in the top-right corner, collapsed by default with two key
               values. Expanded, it shows distance from the Sun and Earth, light
               time, orbital speed, apparent diameter, illumination, period,
-              rotation, axial tilt and surface gravity; for satellites, altitude,
-              TLE age and epoch.
+              rotation, axial tilt, surface gravity, mean orbital elements, north
+              pole and a Newtonian estimate of the dominant perturbation; for
+              satellites, altitude, mean TLE elements, TLE age and epoch.
             </p>
           </article>
           <article class="card">
@@ -338,8 +339,10 @@
             <h3>Performance and mobile</h3>
             <p>
               On-demand loop, progressive textures with an initial placeholder,
-              LOD, batched orbits, incremental belts and a collapsible mobile
-              panel. Layout is verified below 900px as well.
+              adaptive quality (auto/high/medium/low with pixel-ratio and LOD
+              scaling), batched orbits, incremental belts and a mobile drawer with
+              backdrop, Esc close, safe-area insets and larger touch targets.
+              Layout and touch targets are verified in the browser smoke test.
             </p>
           </article>
           <article class="card amber">
@@ -482,7 +485,8 @@
                     <td>
                       Browser smoke test: starts Vite and headless Chromium via
                       CDP. Covers UI, search, focus, free flight, satellites, data
-                      panel, mobile, languages and offline texture fallback.
+                      panel, quality modes, mobile drawer and touch targets,
+                      languages and offline texture fallback.
                     </td>
                   </tr>
                 </tbody>
@@ -532,7 +536,9 @@
           <h2 id="controls-title">Mouse, keyboard and timeline</h2>
           <p>
             HUD, panel, timeline and footer stay visible without fullscreen. Below
-            700px the left panel becomes a drawer opened by the «Bodies» button.
+            700px the left panel becomes a drawer opened by the «Bodies» button and
+            closed by tapping the backdrop or pressing <kbd>Esc</kbd>. Touch
+            targets are enlarged and controls respect mobile safe-area insets.
           </p>
         </div>
 
@@ -728,6 +734,14 @@
                 <td>Starts in <strong>free flight</strong> (WASD).</td>
               </tr>
               <tr>
+                <td><code>quality</code></td>
+                <td><code>auto</code>, <code>high</code>, <code>medium</code>, <code>low</code></td>
+                <td>
+                  <strong>Graphics quality</strong>; <code>auto</code> adapts pixel
+                  ratio and LOD from measured FPS.
+                </td>
+              </tr>
+              <tr>
                 <td><code>lang</code></td>
                 <td>locale code</td>
                 <td>
@@ -797,7 +811,7 @@
         <div class="note" style="margin-top: 18px">
           <span aria-hidden="true">文</span>
           <span>
-            <strong>What is localized:</strong> UI labels, common names for the 35
+            <strong>What is localized:</strong> UI labels, common names for the 43
             bodies, descriptions of bodies, 10 satellites and 8 comets, timeline
             events, units and number/date formats with <code>Intl</code>, plurals
             and dynamic strings. Proper names (planets, comets, satellites) stay
@@ -829,6 +843,7 @@
   locales/                <span class="c"># 14 dynamic locales + Italian base</span>
   core/
     bodies.ts, minorBodies.ts, satellites.ts, comets.ts
+    orbitalData.ts, perturbations.ts, quality.ts
     ephemeris.ts, ephemerisClient.ts, frame.ts
     eclipses.ts, events.ts, astroMetrics.ts, scale.ts, clock.ts
   scene/
@@ -954,8 +969,9 @@ tests/
                   <td>Small bodies</td>
                   <td>
                     Vesta, Pallas, Hygiea, Juno, Eros, Psyche, Ida, Bennu,
-                    Arrokoth, Quaoar, Orcus, Varuna: approximate J2000 Keplerian
-                    elements.
+                    Arrokoth, Quaoar, Orcus, Varuna, Apophis, Itokawa, Ryugu,
+                    Mathilde, Eunomia, Sedna, Gonggong, Salacia: approximate J2000
+                    Keplerian elements.
                   </td>
                 </tr>
                 <tr>
@@ -1023,7 +1039,8 @@ tests/
                   <td>
                     Two-body model without perturbations; for comets, the tail is a
                     visual rendering driven by activity, not a photometric
-                    prediction.
+                    prediction. The perturbation value in the data panel is a
+                    Newtonian didactic estimate, not integrated into ephemerides.
                   </td>
                 </tr>
                 <tr>

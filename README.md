@@ -5,11 +5,12 @@
 No install needed: the app runs directly in your browser.
 
 Browser-based 3D Solar System explorer: real positions and phases, orbits,
-artificial satellites from TLE, dwarf planets, 12 selectable minor bodies,
+artificial satellites from TLE, dwarf planets, 20 selectable minor bodies,
 procedural asteroid and Kuiper belts, comet tails, NASA/Solar System Scope
 textures, Earth night lights, moonlight, eclipses, Saturn's rings, «Orbital
-data» panel, time-lapse, scrubbable timeline with event markers, 15 languages
-and ephemerides/events computed in Web Workers.
+data» panel with axial tilt and perturbation estimates, adaptive quality,
+time-lapse, scrubbable timeline with event markers, 15 languages and
+ephemerides/events computed in Web Workers.
 
 **Live documentation and gallery:** [iupsilon.github.io/Planetarium/docs/](https://iupsilon.github.io/Planetarium/docs/)
 — also available locally at `docs/index.html` (Vite: `http://127.0.0.1:5173/docs/`).
@@ -55,8 +56,9 @@ npm run preview      # preview the build at http://127.0.0.1:4173/
 
 - **Orbit**: drag with the left mouse button.
 - **Zoom**: mouse wheel.
-- **Focus**: click a body or an entry in the left list (planets, moons, 12 minor
-  bodies among asteroids and the Kuiper belt, artificial satellites, comets).
+- **Focus**: click a body or an entry in the left list (planets, moons, 20 minor
+  bodies among asteroids, trans-Neptunian objects and the Kuiper belt,
+  artificial satellites, comets).
   List categories are collapsible with counts (planets open at startup); the
   focused body's group opens and scrolls into view automatically. Orbits of
   minor bodies appear only when focused.
@@ -64,14 +66,20 @@ npm run preview      # preview the build at http://127.0.0.1:4173/
   id, category and group (e.g. `moons jupiter`, `satellites`), opens groups with
   results and shows the count; `Enter` or `↓` enters the first result, `Esc`
   clears. In the list `↑`/`↓`/`Home`/`End` move focus among visible entries.
-- **Panel**: list and cards scroll; options, `System view` reset button, footer
-  and timeline stay visible even without fullscreen. Below 700px the panel
-  becomes a drawer opened from «Bodies».
+- **Panel**: list and cards scroll; options, quality selector, `System view`
+  reset button, footer and timeline stay visible even without fullscreen. Below
+  700px the panel becomes a drawer opened from «Bodies», closed by the backdrop
+  or `Esc`, with larger touch targets and safe-area padding.
 - **Orbital data**: card in the top-right corner, collapsed by default with two
   key values (open state persisted in `localStorage`); expanded, it shows
   distance from the Sun and Earth, light time, orbital speed, apparent diameter,
-  illumination, period, rotation, axial tilt and surface gravity; for satellites,
-  altitude, TLE age and epoch.
+  illumination, period, rotation, axial tilt, surface gravity, mean orbital
+  elements (semi-major axis, eccentricity, inclination, node, periapsis
+  argument, mean anomaly), north pole and a Newtonian estimate of the dominant
+  perturbation; for satellites, altitude, mean TLE elements, TLE age and epoch.
+- **Quality**: `Graphics quality` selector (`Auto`, `High`, `Medium`, `Low`).
+  `Auto` lowers pixel ratio and LOD detail when measured FPS drops, and raises
+  them again only after stable high FPS; the choice is saved in `localStorage`.
 - **Free pan**: right-button drag, or `Ctrl`/`Shift` + left button.
 - **Free flight**: `F` toggles it; `WASD`/arrow keys to move, `Q`/`E` to
   descend/ascend, `Shift` to accelerate, drag to look, `P` for pointer lock,
@@ -96,8 +104,8 @@ npm run preview      # preview the build at http://127.0.0.1:4173/
 
 Supported parameters: `t` (ISO UTC), `focus` (body, satellite or comet id),
 `mode=real`, `rate`, `paused=1`, `orbits=0`, `labels=0`, `clouds=0`, `night=0`,
-`moon=0`, `sats=0`, `comets=0`, `belts=0`, `fly=1`, `lang` (locale code,
-takes priority over `localStorage`).
+`moon=0`, `sats=0`, `comets=0`, `belts=0`, `fly=1`, `quality` (`auto`, `high`,
+`medium`, `low`), `lang` (locale code, takes priority over `localStorage`).
 
 Example:
 
@@ -127,8 +135,11 @@ proper names stay unchanged.
 - Comets: JPL SBDB orbital elements propagated as two-body orbits; no planetary
   perturbations, marked `≈`.
 - Selectable minor bodies (Vesta, Pallas, Hygiea, Juno, Eros, Psyche, Ida,
-  Bennu, Arrokoth, Quaoar, Orcus, Varuna): approximate J2000 Keplerian elements,
+  Bennu, Arrokoth, Quaoar, Orcus, Varuna, Apophis, Itokawa, Ryugu, Mathilde,
+  Eunomia, Sedna, Gonggong, Salacia): approximate J2000 Keplerian elements,
   marked `≈`.
+- Perturbation values are didactic Newtonian differential-acceleration estimates
+  relative to the body's parent or the Sun. They do not modify ephemerides.
 - Procedural belts: 1,500 particles for the main belt (2.1–3.3 AU) and 1,000
   for the Kuiper belt (30–50 AU), deterministic two-body Keplerian orbits.
 - Ephemerides and SGP4 run in a Web Worker; if the worker is unavailable, the
