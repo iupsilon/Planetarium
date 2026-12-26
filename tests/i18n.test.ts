@@ -124,9 +124,9 @@ describe('i18n: catalogo e locale', () => {
     }
   });
 
-  test('ogni locale copre nomi dei 35 corpi e descrizioni di 53 oggetti', async () => {
-    expect(expectedNames).toHaveLength(35);
-    expect(expectedDescriptions).toHaveLength(53);
+  test('ogni locale copre nomi dei 43 corpi e descrizioni di 61 oggetti', async () => {
+    expect(expectedNames).toHaveLength(43);
+    expect(expectedDescriptions).toHaveLength(61);
 
     for (const [code, load] of Object.entries(LOADERS) as [
       Exclude<LocaleCode, 'it'>,

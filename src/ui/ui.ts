@@ -6,10 +6,12 @@ import { BODIES, getBody, type BodyDef } from '../core/bodies';
 import { COMETS } from '../core/comets';
 import type { EclipseKind } from '../core/eclipses';
 import type { TimelineEvent } from '../core/events';
+import type { QualityMode } from '../core/quality';
 import { SATELLITES } from '../core/satellites';
 import {
   bodyName,
   formatInt,
+  formatValue,
   getLocale,
   LOCALES,
   t,
@@ -50,6 +52,7 @@ export interface UiCallbacks {
   onTimelineEvent(event: TimelineEvent): void;
   onLookSensitivity(v: number): void;
   onZoomSensitivity(v: number): void;
+  onQuality(mode: QualityMode): void;
   onLocale(code: LocaleCode): void;
 }
 
@@ -69,6 +72,7 @@ export interface UiState {
   minorBelts: boolean;
   lookSensitivity: number;
   zoomSensitivity: number;
+  quality: QualityMode;
 }
 
 export interface InfoRow {
@@ -89,6 +93,7 @@ export interface InfoData {
   earthDistAU?: number | null;
   periodDays?: number;
   rotationHours?: number | null;
+  obliquityDeg?: number;
 }
 
 export interface LabelItem {
@@ -130,6 +135,14 @@ const ORBIT_DOT: Record<string, string> = {
   arrokoth: '#a9b4c2',
   quaoar: '#b8b1a8',
   orcus: '#9fa8b5',
+  apophis: '#8f877c',
+  itokawa: '#8f8b84',
+  ryugu: '#77736e',
+  mathilde: '#7f7872',
+  eunomia: '#98958d',
+  sedna: '#9da9b8',
+  gonggong: '#a98b82',
+  salacia: '#9aa8b7',
   varuna: '#8f9fb1',
 };
 
@@ -182,6 +195,7 @@ export class Ui {
   private labelsEl: HTMLElement;
   private infoEl!: HTMLElement;
   private toggleInputs = new Map<ToggleKey, HTMLInputElement>();
+  private qualitySelect: HTMLSelectElement | null = null;
 
   constructor(
     private cb: UiCallbacks,
@@ -202,11 +216,24 @@ export class Ui {
       ro.observe(this.timelineEl);
       ro.observe(this.hudEl);
     }
-    window.addEventListener('resize', () => this.syncPanelClearance());
+    window.addEventListener('resize', () => {
+      this.syncPanelClearance();
+      this.syncMobilePanelState();
+    });
     this.setFocus(state.focusedId);
     this.setPaused(state.paused);
     this.setRate(state.rate);
     this.setFreeFly(state.freeFly);
+    this.setQualityMode(state.quality);
+    window.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Tab') {
+        this.trapMobileFocus(ev);
+        return;
+      }
+      if (ev.defaultPrevented || ev.key !== 'Escape') return;
+      if (!document.body.classList.contains('mobile-panel-open')) return;
+      this.setMobilePanel(false);
+    });
   }
 
   /** Spazio inferiore del pannello = altezza reale della timeline e dell'HUD. */
@@ -219,23 +246,115 @@ export class Ui {
   }
 
   private buildPanelToggle(): void {
+    const backdrop = document.createElement('button');
+    backdrop.type = 'button';
+    backdrop.id = 'panel-backdrop';
+    backdrop.className = 'panel-backdrop';
+    backdrop.tabIndex = -1;
+    backdrop.setAttribute('aria-hidden', 'true');
+    backdrop.setAttribute('aria-label', t('panelToggle'));
+    backdrop.addEventListener('click', () => this.setMobilePanel(false));
+    document.getElementById('app')?.appendChild(backdrop);
+
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.id = 'panel-toggle';
     btn.className = 'mobile-only';
     btn.textContent = t('panelToggle');
     btn.setAttribute('aria-expanded', 'false');
+    btn.setAttribute('aria-controls', 'panel');
     btn.addEventListener('click', () => {
       const open = !document.body.classList.contains('mobile-panel-open');
       this.setMobilePanel(open);
     });
     document.getElementById('app')?.appendChild(btn);
     this.panelToggleEl = btn;
+    this.syncMobilePanelState();
+  }
+
+  private isMobileLayout(): boolean {
+    return typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 700px)').matches
+      : window.innerWidth <= 700;
+  }
+
+  private setMobileBackgroundInert(inert: boolean): void {
+    for (const id of ['timeline', 'data-panel', 'labels']) {
+      const el = document.getElementById(id);
+      if (el) el.inert = inert;
+    }
+  }
+
+  private mobileFocusables(): HTMLElement[] {
+    const nodes = this.panelEl.querySelectorAll<HTMLElement>(
+      'button, select, input, a[href], [tabindex]:not([tabindex="-1"])',
+    );
+    return [...nodes].filter(
+      (el) =>
+        !el.hasAttribute('disabled') &&
+        el.tabIndex >= 0 &&
+        el.getClientRects().length > 0 &&
+        !el.closest('[hidden]'),
+    );
+  }
+
+  private trapMobileFocus(ev: KeyboardEvent): void {
+    if (!this.isMobileLayout() || !document.body.classList.contains('mobile-panel-open')) return;
+    const focusables = this.mobileFocusables();
+    if (focusables.length === 0) {
+      ev.preventDefault();
+      this.panelEl.focus({ preventScroll: true });
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement as HTMLElement | null;
+    if (!active || !this.panelEl.contains(active) || active === this.panelEl) {
+      ev.preventDefault();
+      (ev.shiftKey ? last : first).focus();
+    } else if (ev.shiftKey && active === first) {
+      ev.preventDefault();
+      last.focus();
+    } else if (!ev.shiftKey && active === last) {
+      ev.preventDefault();
+      first.focus();
+    }
   }
 
   private setMobilePanel(open: boolean): void {
-    document.body.classList.toggle('mobile-panel-open', open);
-    this.panelToggleEl?.setAttribute('aria-expanded', open ? 'true' : 'false');
+    const mobile = this.isMobileLayout();
+    const wasOpen = document.body.classList.contains('mobile-panel-open');
+    if (mobile && open) this.syncPanelClearance();
+    const actual = mobile && open;
+    document.body.classList.toggle('mobile-panel-open', actual);
+    this.panelToggleEl?.setAttribute('aria-expanded', actual ? 'true' : 'false');
+    if (mobile) {
+      this.panelEl.setAttribute('role', 'dialog');
+      this.panelEl.setAttribute('aria-label', t('panelBodies'));
+      if (actual) this.panelEl.setAttribute('aria-modal', 'true');
+      else this.panelEl.removeAttribute('aria-modal');
+      this.panelEl.setAttribute('aria-hidden', actual ? 'false' : 'true');
+      this.panelEl.inert = !actual;
+      if (this.panelToggleEl) this.panelToggleEl.inert = actual;
+      this.setMobileBackgroundInert(actual);
+      if (actual) {
+        this.panelEl.focus({ preventScroll: true });
+      } else if (wasOpen) {
+        this.panelToggleEl?.focus({ preventScroll: true });
+      }
+    } else {
+      this.panelEl.removeAttribute('role');
+      this.panelEl.removeAttribute('aria-modal');
+      this.panelEl.removeAttribute('aria-label');
+      this.panelEl.removeAttribute('aria-hidden');
+      this.panelEl.inert = false;
+      if (this.panelToggleEl) this.panelToggleEl.inert = false;
+      this.setMobileBackgroundInert(false);
+    }
+  }
+
+  private syncMobilePanelState(): void {
+    this.setMobilePanel(document.body.classList.contains('mobile-panel-open'));
   }
 
   private makeBodyButton(def: PanelBody): HTMLButtonElement {
@@ -267,6 +386,7 @@ export class Ui {
 
   private buildPanel(state: UiState): void {
     this.panelEl.innerHTML = '';
+    this.panelEl.tabIndex = -1;
 
     const listTitle = document.createElement('div');
     listTitle.className = 'panel-title';
@@ -542,6 +662,33 @@ export class Ui {
     }
     this.panelEl.appendChild(opts);
 
+    const qualityRow = document.createElement('label');
+    qualityRow.className = 'quality-row';
+    const qualityText = document.createElement('span');
+    qualityText.textContent = t('optQuality');
+    const qualitySel = document.createElement('select');
+    qualitySel.id = 'quality-select';
+    qualitySel.className = 'quality-select';
+    qualitySel.setAttribute('aria-label', t('optQuality'));
+    for (const [value, labelKey] of [
+      ['auto', 'qualityAuto'],
+      ['high', 'qualityHigh'],
+      ['medium', 'qualityMedium'],
+      ['low', 'qualityLow'],
+    ] as const) {
+      const opt = document.createElement('option');
+      opt.value = value;
+      opt.textContent = t(labelKey);
+      qualitySel.appendChild(opt);
+    }
+    qualitySel.value = state.quality;
+    qualitySel.addEventListener('change', () => {
+      this.cb.onQuality(qualitySel.value as QualityMode);
+    });
+    qualityRow.append(qualityText, qualitySel);
+    this.panelEl.appendChild(qualityRow);
+    this.qualitySelect = qualitySel;
+
     const tuning = document.createElement('div');
     tuning.className = 'tuning';
     const addTune = (
@@ -725,6 +872,10 @@ export class Ui {
     if (input) input.checked = on;
   }
 
+  setQualityMode(mode: QualityMode): void {
+    if (this.qualitySelect) this.qualitySelect.value = mode;
+  }
+
   updateHud(d: HudData): void {
     this.hud.update(d);
   }
@@ -761,6 +912,9 @@ export class Ui {
       }
       if (d.rotationHours) {
         rows.push(`<div class="info-row"><span>${t('infoRotation')}</span><b>${fmtRotation(d.rotationHours)}</b></div>`);
+      }
+      if (d.obliquityDeg !== undefined) {
+        rows.push(`<div class="info-row"><span>${t('dpObliquity')}</span><b>${formatValue(d.obliquityDeg)}°</b></div>`);
       }
     }
     const html = `

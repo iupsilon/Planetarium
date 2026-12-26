@@ -1,7 +1,27 @@
 import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { poleQuaternion, tidalLockQuaternion } from '../src/scene/environment';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { BODIES, getBody } from '../src/core/bodies';
+import {
+  MOON_MEAN_ELEMENTS,
+  PLANET_MEAN_ELEMENTS,
+  orbitalElementsFor,
+  semiMajorAxisKm,
+} from '../src/core/orbitalData';
+import { GM_M3_S2, dominantPerturbation } from '../src/core/perturbations';
+import {
+  QUALITY_IDLE_GAP_MS,
+  QUALITY_LEVELS,
+  QUALITY_PRESETS,
+  createAutoQualityState,
+  effectivePixelRatio,
+  initialQualityLevel,
+  nextQualityLevel,
+  observeAutoQualityFrame,
+  parseQualityMode,
+} from '../src/core/quality';
 import { SimClock } from '../src/core/clock';
 import {
   COMET_BY_ID,
@@ -18,6 +38,7 @@ import { buildEphemerisFrame } from '../src/core/frame';
 import {
   SAT_BY_ID,
   makeSatelliteFrame,
+  satelliteElements,
   sampleSatelliteOrbit,
   satellitePositionEqjAU,
   satelliteStateEqj,
@@ -58,10 +79,10 @@ import {
 const D = (iso: string) => new Date(iso);
 
 describe('catalogo corpi e texture', () => {
-  it('ha 35 corpi con id unici e genitori validi', () => {
-    expect(BODIES.length).toBe(35);
+  it('ha 43 corpi con id unici e genitori validi', () => {
+    expect(BODIES.length).toBe(43);
     const ids = new Set(BODIES.map((b) => b.id));
-    expect(ids.size).toBe(35);
+    expect(ids.size).toBe(43);
     for (const b of BODIES) {
       if (b.kind === 'moon') {
         expect(b.parent).toBeTruthy();
@@ -191,6 +212,21 @@ describe('effemeridi', () => {
 
     const im = SAT_BY_ID.get('sat-iss')!;
     expect(im.line1.startsWith('1 ')).toBe(true);
+    const el = satelliteElements(im);
+    expect(el.semiMajorAxisKm).toBeGreaterThan(6700);
+    expect(el.semiMajorAxisKm).toBeLessThan(6900);
+    expect(el.eccentricity).toBeGreaterThanOrEqual(0);
+    expect(el.eccentricity).toBeLessThan(0.02);
+    expect(el.inclinationDeg).toBeGreaterThan(51);
+    expect(el.inclinationDeg).toBeLessThan(52);
+    expect(el.raanDeg).toBeGreaterThanOrEqual(0);
+    expect(el.raanDeg).toBeLessThan(360);
+    expect(el.argPerigeeDeg).toBeGreaterThanOrEqual(0);
+    expect(el.argPerigeeDeg).toBeLessThan(360);
+    expect(el.meanAnomalyDeg).toBeGreaterThanOrEqual(0);
+    expect(el.meanAnomalyDeg).toBeLessThan(360);
+    expect(el.periodMin).toBeGreaterThan(90);
+    expect(el.periodMin).toBeLessThan(96);
   });
 
   it('satelliti: fallback kepleriano O(1) lontano dall\'epoca TLE', () => {
@@ -319,6 +355,43 @@ describe('effemeridi', () => {
     }
   });
 
+  it('nuovi corpi minori: eccentricità e distanze eliocentriche plausibili', () => {
+    const date = D('2026-12-18T00:00:00Z');
+    const ranges: Record<string, [number, number]> = {
+      apophis: [0.7, 1.2],
+      itokawa: [0.9, 1.8],
+      ryugu: [0.9, 1.5],
+      mathilde: [2.3, 3.0],
+      eunomia: [2.1, 3.2],
+      sedna: [65, 1000],
+      gonggong: [30, 110],
+      salacia: [30, 60],
+    };
+    for (const [id, [lo, hi]] of Object.entries(ranges)) {
+      const def = getBody(id);
+      expect(def.approximate, id).toBe(true);
+      expect(def.model, id).toBe('kepler');
+      const r = len3(bodyHelioEqj(id, date));
+      expect(r, id).toBeGreaterThan(lo);
+      expect(r, id).toBeLessThan(hi);
+    }
+  });
+
+  it('inclinazioni assiali e poli nord presenti per pianeti e lune principali', () => {
+    for (const id of ['sun', 'mercury', 'venus', 'earth', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune', 'pluto']) {
+      const def = getBody(id);
+      expect(def.obliquityDeg, id).toBeTypeOf('number');
+      expect(def.poleRaDeg, id).toBeTypeOf('number');
+      expect(def.poleDecDeg, id).toBeTypeOf('number');
+    }
+    expect(getBody('moon').obliquityDeg).toBeCloseTo(6.68, 2);
+    expect(getBody('moon').poleRaDeg).toBeTypeOf('number');
+    expect(getBody('titan').obliquityDeg).toBeCloseTo(0.3, 2);
+    for (const id of ['io', 'europa', 'ganymede', 'callisto']) {
+      expect(getBody(id).obliquityDeg, id).toBe(0);
+    }
+  });
+
   it('frame condiviso: corpi, comete e satelliti coerenti con i moduli core', () => {
     const date = D('2026-12-18T12:00:00Z');
     const frame = buildEphemerisFrame(date);
@@ -391,7 +464,7 @@ describe('effemeridi', () => {
     const mod = Math.atan2(Math.sin(gAfterSiderealDay - g0), Math.cos(gAfterSiderealDay - g0));
     expect(Math.abs(mod)).toBeLessThan(0.001);
     const snap = ephemerisSnapshot(D('2024-06-21T12:00:00Z'));
-    expect(snap.helio.size).toBe(35);
+    expect(snap.helio.size).toBe(43);
     expect(snap.moonOffsets.size).toBe(9);
     for (const b of BODIES) expect(snap.helio.get(b.id), b.id).toBeDefined();
     const jm = moonOffsetEqj(getBody('io'), D('2024-06-21T12:00:00Z'));
@@ -528,5 +601,228 @@ describe('metriche astronomiche del pannello dati', () => {
     const moonSpeed = orbitalSpeedKmS((d) => moonOffsetEqj(moon, d), date);
     expect(moonSpeed!).toBeGreaterThan(0.9);
     expect(moonSpeed!).toBeLessThan(1.2);
+  });
+});
+
+
+describe('dati orbitali, perturbazioni e qualità', () => {
+  it('elementi orbitali medi: pianeti in AU, lune in km, nani con elementi propri', () => {
+    const earth = orbitalElementsFor(getBody('earth'))!;
+    expect(earth.unit).toBe('AU');
+    expect(earth.a).toBeCloseTo(1, 6);
+    expect(earth.e).toBeGreaterThan(0.016);
+    expect(earth.e).toBeLessThan(0.018);
+    expect(earth.nodeDeg).toBeDefined();
+    expect(earth.argPeriDeg).toBeDefined();
+    expect(earth.m0Deg).toBeDefined();
+    expect(earth.m0Deg!).toBeGreaterThanOrEqual(0);
+    expect(earth.m0Deg!).toBeLessThan(360);
+    expect(semiMajorAxisKm(earth)).toBeCloseTo(149597870.7, 0);
+
+    const moon = orbitalElementsFor(getBody('moon'))!;
+    expect(moon.unit).toBe('km');
+    expect(moon.a).toBeCloseTo(384400, 0);
+    expect(moon.e).toBeCloseTo(0.0549, 3);
+    expect(moon.nodeDeg).toBeCloseTo(125.04, 1);
+    expect(moon.argPeriDeg).toBeCloseTo(318.06, 1);
+    expect(moon.m0Deg).toBeCloseTo(115.37, 1);
+
+    const ceres = orbitalElementsFor(getBody('ceres'))!;
+    expect(ceres.unit).toBe('AU');
+    expect(ceres.a).toBeCloseTo(2.7665, 3);
+    expect(ceres.m0Deg).toBeCloseTo(6.1767, 3);
+
+    const apophis = orbitalElementsFor(getBody('apophis'))!;
+    expect(apophis.unit).toBe('AU');
+    expect(apophis.a).toBeCloseTo(0.9224, 4);
+
+    const io = orbitalElementsFor(getBody('io'))!;
+    expect(io.unit).toBe('km');
+    expect(io.a).toBeCloseTo(421700, 0);
+
+    expect(orbitalElementsFor(getBody('sun'))).toBeNull();
+    const meanLongitudes: Record<string, number> = {
+      mercury: 252.2509,
+      venus: 181.9798,
+      earth: 100.4646,
+      mars: 355.4533,
+      jupiter: 34.3964,
+      saturn: 49.9542,
+      uranus: 313.2381,
+      neptune: 304.88,
+      pluto: 238.9288,
+    };
+    for (const id of Object.keys(PLANET_MEAN_ELEMENTS)) {
+      const info = orbitalElementsFor(getBody(id))!;
+      expect(info.m0Deg, id).toBeTypeOf('number');
+      const meanLongitude =
+        ((info.nodeDeg! + info.argPeriDeg! + info.m0Deg!) % 360 + 360) % 360;
+      expect(meanLongitude, id).toBeCloseTo(meanLongitudes[id], 1);
+    }
+    for (const id of Object.keys(MOON_MEAN_ELEMENTS)) {
+      const info = orbitalElementsFor(getBody(id))!;
+      expect(info.unit, id).toBe('km');
+    }
+  });
+
+  it('perturbazione dominante: stima newtoniana relativa al centro', () => {
+    const date = D('2026-12-18T00:00:00Z');
+    const positions = new Map<string, { x: number; y: number; z: number }>();
+    for (const b of BODIES) positions.set(b.id, bodyHelioEqj(b.id, date));
+
+    const moonAroundEarth = dominantPerturbation('moon', positions, 'earth')!;
+    expect(moonAroundEarth).not.toBeNull();
+    expect(moonAroundEarth.perturberId).toBe('sun');
+    expect(moonAroundEarth.accelerationMps2).toBeGreaterThan(0);
+    expect(moonAroundEarth.ratio).toBeGreaterThan(0.003);
+    expect(moonAroundEarth.ratio).toBeLessThan(0.02);
+    const dirLen = Math.hypot(
+      moonAroundEarth.direction.x,
+      moonAroundEarth.direction.y,
+      moonAroundEarth.direction.z,
+    );
+    expect(dirLen).toBeCloseTo(1, 10);
+
+    const earthAroundSun = dominantPerturbation('earth', positions)!;
+    expect(earthAroundSun).not.toBeNull();
+    expect(earthAroundSun.perturberId).toBe('moon');
+    expect(earthAroundSun.ratio).toBeGreaterThan(0.001);
+    expect(earthAroundSun.ratio).toBeLessThan(0.05);
+
+    const marsAroundSun = dominantPerturbation('mars', positions)!;
+    expect(marsAroundSun).not.toBeNull();
+    expect(marsAroundSun.perturberId).not.toBe('mars');
+    expect(marsAroundSun.perturberId).not.toBe('sun');
+    expect(GM_M3_S2[marsAroundSun.perturberId]).toBeGreaterThan(0);
+    expect(marsAroundSun.ratio).toBeGreaterThan(0);
+    expect(marsAroundSun.ratio).toBeLessThan(1);
+
+    const ioAroundJupiter = dominantPerturbation('io', positions, 'jupiter')!;
+    expect(ioAroundJupiter).not.toBeNull();
+    expect(['europa', 'ganymede', 'callisto', 'sun']).toContain(ioAroundJupiter.perturberId);
+    expect(ioAroundJupiter.ratio).toBeGreaterThan(0);
+    expect(ioAroundJupiter.ratio).toBeLessThan(1);
+
+    expect(dominantPerturbation('corpo-inesistente', positions)).toBeNull();
+    expect(dominantPerturbation('earth', new Map())).toBeNull();
+  });
+
+  it('qualità adattiva: preset, pixel ratio e isteresi FPS', () => {
+    expect(QUALITY_LEVELS).toEqual(['high', 'medium', 'low']);
+    expect(QUALITY_PRESETS.high.pixelRatio).toBeGreaterThan(QUALITY_PRESETS.low.pixelRatio);
+    expect(QUALITY_PRESETS.low.lodScale).toBeGreaterThan(QUALITY_PRESETS.high.lodScale);
+
+    expect(parseQualityMode('auto')).toBe('auto');
+    expect(parseQualityMode('high')).toBe('high');
+    expect(parseQualityMode('medium')).toBe('medium');
+    expect(parseQualityMode('low')).toBe('low');
+    expect(parseQualityMode('ultra')).toBe('auto');
+    expect(parseQualityMode(null)).toBe('auto');
+
+    expect(initialQualityLevel(true, 1400)).toBe('medium');
+    expect(initialQualityLevel(false, 390)).toBe('medium');
+    expect(initialQualityLevel(false, 1400)).toBe('high');
+
+    expect(effectivePixelRatio(2, 'high')).toBe(1.5);
+    expect(effectivePixelRatio(3, 'medium')).toBe(1.15);
+    expect(effectivePixelRatio(2, 'low')).toBe(0.85);
+    expect(effectivePixelRatio(0.5, 'high')).toBe(0.75);
+    expect(effectivePixelRatio(Number.NaN, 'high')).toBe(1);
+
+    expect(nextQualityLevel('high', 25, 0, false, 1)).toBeNull();
+    expect(nextQualityLevel('high', 25, 0, false, 2)).toBe('medium');
+    expect(nextQualityLevel('medium', 25, 0, false, 2)).toBe('low');
+    expect(nextQualityLevel('low', 25, 0, false, 2)).toBeNull();
+    expect(nextQualityLevel('medium', 60, 2, false)).toBeNull();
+    expect(nextQualityLevel('medium', 60, 3, false)).toBe('high');
+    expect(nextQualityLevel('medium', 60, 3, true)).toBeNull();
+    expect(nextQualityLevel('high', 60, 9, false)).toBeNull();
+  });
+
+  it('qualità automatica: due finestre lente per scendere, tre rapide per salire', () => {
+    const state = createAutoQualityState(0);
+    let now = 0;
+    const step = (ms: number, current: 'high' | 'medium' | 'low', hidden = false, coarse = false) => {
+      now += ms;
+      return observeAutoQualityFrame(state, current, now, hidden, coarse);
+    };
+    expect(step(0, 'high')).toBeNull();
+    let downgraded: string | null = null;
+    for (let i = 0; i < 24; i++) {
+      const next = step(100, 'high');
+      if (i < 12) expect(next).toBeNull();
+      if (next) downgraded = next;
+    }
+    expect(downgraded).toBe('medium');
+
+    const fast = createAutoQualityState(1000);
+    now = 1000;
+    const fastStep = (ms: number, coarse = false) => {
+      now += ms;
+      return observeAutoQualityFrame(fast, 'medium', now, false, coarse);
+    };
+    expect(fastStep(0)).toBeNull();
+    let upgraded: string | null = null;
+    for (let i = 0; i < 200; i++) {
+      const next = fastStep(16);
+      if (next) upgraded = next;
+    }
+    expect(upgraded).toBe('high');
+
+    const coarse = createAutoQualityState(1000);
+    now = 1000;
+    expect(observeAutoQualityFrame(coarse, 'medium', now, false, true)).toBeNull();
+    let blocked: string | null = null;
+    for (let i = 0; i < 200; i++) {
+      now += 16;
+      const next = observeAutoQualityFrame(coarse, 'medium', now, false, true);
+      if (next) blocked = next;
+    }
+    expect(blocked).toBeNull();
+
+    const idle = createAutoQualityState(0);
+    expect(observeAutoQualityFrame(idle, 'high', 0, false, false)).toBeNull();
+    expect(observeAutoQualityFrame(idle, 'high', 500, false, false)).toBeNull();
+    expect(observeAutoQualityFrame(idle, 'high', 500 + QUALITY_IDLE_GAP_MS + 1, false, false)).toBeNull();
+    expect(idle.frames).toBe(0);
+
+    const hidden = createAutoQualityState(0);
+    observeAutoQualityFrame(hidden, 'high', 0, false, false);
+    observeAutoQualityFrame(hidden, 'high', 100, true, false);
+    expect(hidden.frames).toBe(0);
+    expect(hidden.lastFrame).toBe(100);
+  });
+
+  it('blocco mareale: +X locale guarda il genitore nel piano equatoriale', () => {
+    const parentPos = { x: 10, y: 2, z: -3 };
+    const bodyPos = { x: 9, y: 1, z: -2 };
+    for (const [id, retrograde] of [
+      ['moon', false],
+      ['phobos', false],
+      ['titan', false],
+      ['triton', true],
+    ] as const) {
+      const def = getBody(id);
+      const basis = poleQuaternion(def);
+      const q = tidalLockQuaternion(
+        new THREE.Quaternion(),
+        parentPos,
+        bodyPos,
+        basis,
+        retrograde,
+      );
+      const x = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+      const axis = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+      const pole = new THREE.Vector3(0, 1, 0).applyQuaternion(basis);
+      const rel = new THREE.Vector3(
+        parentPos.x - bodyPos.x,
+        parentPos.y - bodyPos.y,
+        parentPos.z - bodyPos.z,
+      );
+      const relFlat = rel.clone().addScaledVector(pole, -rel.dot(pole));
+      expect(axis.dot(pole), id).toBeCloseTo(retrograde ? -1 : 1, 6);
+      expect(x.dot(pole), id).toBeCloseTo(0, 8);
+      expect(x.angleTo(relFlat), id).toBeLessThan(1e-6);
+    }
   });
 });

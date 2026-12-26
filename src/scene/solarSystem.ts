@@ -42,6 +42,7 @@ import {
   createOrbitLine,
   createSunGlow,
   poleQuaternion,
+  tidalLockQuaternion,
   updateCometTail,
 } from './environment';
 import type { BodyNode } from './types';
@@ -123,6 +124,7 @@ export class SolarSystem {
   private glowPosAttr?: THREE.BufferAttribute;
   private glowSizeAttr?: THREE.BufferAttribute;
   private glowPixelHeight = { value: 1 };
+  private lodScale = 1;
 
   constructor(
     private textures: TextureSet,
@@ -295,6 +297,11 @@ export class SolarSystem {
     points.frustumCulled = false;
     this.glowPoints = points;
     this.scene.add(points);
+  }
+
+  /** Scala le soglie LOD: >1 riduce i dettagli, <1 li aumenta. */
+  setQualityLod(scale: number): void {
+    this.lodScale = Math.max(0.5, Math.min(4, Number.isFinite(scale) ? scale : 1));
   }
 
   private applyScale(): void {
@@ -510,12 +517,13 @@ export class SolarSystem {
         node.mesh.quaternion.identity();
         node.mesh.rotateY(gmstRadians(date));
       } else if (def.kind === 'moon' && def.parent) {
-        // blocco mareale semplificato: la faccia u=0.5 (+X locale) guarda il genitore
+        // blocco mareale: l'asse di rotazione segue il polo del genitore e la
+        // faccia u=0.5 (+X locale) guarda il genitore nel piano equatoriale.
         const parent = this.nodes.get(def.parent)!;
-        const dx = parent.pos.x - node.pos.x;
-        const dz = parent.pos.z - node.pos.z;
-        node.mesh.quaternion.identity();
-        node.mesh.rotateY(Math.atan2(-dz, dx));
+        const hasOwnPole = def.poleRaDeg !== undefined && def.poleDecDeg !== undefined;
+        const basis = hasOwnPole ? node.tintQuat : parent.tintQuat;
+        const retrograde = def.periodDays !== undefined && def.periodDays < 0;
+        tidalLockQuaternion(node.mesh.quaternion, parent.pos, node.pos, basis, retrograde);
       } else {
         const spin = ((t / 3600000) / (def.rotationHours || 1)) * Math.PI * 2;
         const qSpin = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), spin);
@@ -629,7 +637,7 @@ export class SolarSystem {
       if (focalPx > 0 && camera && !node.satDef) {
         const dist = camera.position.distanceTo(node.renderPos);
         const pxRadius = dist > 1e-12 ? (node.radius * focalPx) / dist : focalPx;
-        const detail = pxRadius >= 28 ? 0 : pxRadius >= 2.5 ? 1 : 2;
+        const detail = pxRadius >= 28 * this.lodScale ? 0 : pxRadius >= 2.5 * this.lodScale ? 1 : 2;
         if (node.detail !== detail) {
           node.detail = detail;
           const geo = this.sphereGeos[detail];

@@ -89,6 +89,38 @@ export function createSunGlow(scene: THREE.Scene, glowTexture: THREE.Texture): T
   return sprite;
 }
 
+const _tidalDir = new THREE.Vector3();
+const _tidalInv = new THREE.Quaternion();
+const _tidalSpin = new THREE.Quaternion();
+const _tidalBasis = new THREE.Quaternion();
+const _tidalFlip = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI);
+const _tidalUp = new THREE.Vector3(0, 1, 0);
+
+/**
+ * Blocco mareale: orienta il corpo con l'asse del polo `basis` e la faccia
+ * locale +X verso il genitore, proiettata nel piano equatoriale.
+ */
+export function tidalLockQuaternion(
+  out: THREE.Quaternion,
+  parentPos: { x: number; y: number; z: number },
+  bodyPos: { x: number; y: number; z: number },
+  basis: THREE.Quaternion,
+  retrograde = false,
+): THREE.Quaternion {
+  _tidalBasis.copy(basis);
+  if (retrograde) _tidalBasis.multiply(_tidalFlip);
+  _tidalDir.set(
+    parentPos.x - bodyPos.x,
+    parentPos.y - bodyPos.y,
+    parentPos.z - bodyPos.z,
+  );
+  _tidalInv.copy(_tidalBasis).invert();
+  _tidalDir.applyQuaternion(_tidalInv);
+  const yaw = Math.atan2(-_tidalDir.z, _tidalDir.x);
+  _tidalSpin.setFromAxisAngle(_tidalUp, yaw);
+  return out.copy(_tidalBasis).multiply(_tidalSpin);
+}
+
 /** Quaternione che porta l'asse +Y locale sul polo nord IAU (RA/Dec J2000). */
 export function poleQuaternion(def: BodyDef): THREE.Quaternion {
   if (def.poleRaDeg !== undefined && def.poleDecDeg !== undefined) {

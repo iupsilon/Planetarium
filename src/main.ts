@@ -6,6 +6,7 @@ import {
   COMET_BY_ID,
   cometHelioEqjAU,
   cometPeriodDays,
+  cometSemimajorAU,
   nextPerihelionDate,
 } from './core/comets';
 import { nextLunarEclipse, nextSolarEclipse, type EclipseKind } from './core/eclipses';
@@ -20,8 +21,21 @@ import {
   orbitalSpeedKmS,
   SURFACE_GRAVITY,
 } from './core/astroMetrics';
-import { SAT_BY_ID, satellitePeriodMin } from './core/satellites';
+import { SAT_BY_ID, satelliteElements, satellitePeriodMin } from './core/satellites';
 import { AU_KM } from './core/scale';
+import { orbitalElementsFor } from './core/orbitalData';
+import { dominantPerturbation } from './core/perturbations';
+import {
+  QUALITY_PRESETS,
+  createAutoQualityState,
+  effectivePixelRatio,
+  initialQualityLevel,
+  observeAutoQualityFrame,
+  parseQualityMode,
+  resetAutoQualityWindow,
+  type QualityLevel,
+  type QualityMode,
+} from './core/quality';
 import { DESCRIPTIONS } from './core/descriptions';
 import {
   bodyName,
@@ -30,6 +44,7 @@ import {
   formatDateEvent,
   formatInt,
   formatNumber,
+  formatSci,
   formatValue,
   getLocale,
   initI18n,
@@ -102,6 +117,17 @@ async function main(): Promise<void> {
   const fly = params.get('fly') === '1';
   const rateParam = Number(params.get('rate'));
   const startRate = Number.isFinite(rateParam) && rateParam >= 1 ? Math.min(rateParam, SimClock.MAX_RATE) : 1;
+  const storedQuality = (() => {
+    try {
+      return localStorage.getItem('planetarium.quality');
+    } catch {
+      return null;
+    }
+  })();
+  let qualityMode: QualityMode = parseQualityMode(params.get('quality') ?? storedQuality);
+  const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches === true;
+  let qualityLevel: QualityLevel =
+    qualityMode === 'auto' ? initialQualityLevel(coarsePointer, window.innerWidth) : qualityMode;
 
   // --- loop on-demand: rAF solo quando c'è qualcosa da aggiornare ---
   let started = false;
@@ -209,13 +235,13 @@ async function main(): Promise<void> {
     logarithmicDepthBuffer: true,
     powerPreference: 'high-performance',
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 1e-6, 120000);
   const resize = () => {
     const w = window.innerWidth;
     const h = window.innerHeight;
+    renderer.setPixelRatio(effectivePixelRatio(window.devicePixelRatio || 1, qualityLevel));
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -225,6 +251,8 @@ async function main(): Promise<void> {
   window.addEventListener('resize', resize);
 
   // --- sistema ---
+  const autoQuality = createAutoQualityState(performance.now());
+
   const system = new SolarSystem(textures, {
     mode,
     orbits,
@@ -235,6 +263,17 @@ async function main(): Promise<void> {
     comets: cometsOn,
     minorBelts: minorBeltsOn,
   });
+
+  function applyQuality(level: QualityLevel): void {
+    qualityLevel = level;
+    resetAutoQualityWindow(autoQuality, performance.now());
+    resize();
+    system.setQualityLod(QUALITY_PRESETS[level].lodScale);
+    canvas.dataset.quality = level;
+    canvas.dataset.qualityMode = qualityMode;
+    requestRender(true);
+  }
+  applyQuality(qualityLevel);
 
   let showLabels = labelsOn;
   let urlTimer: number | undefined;
@@ -267,6 +306,7 @@ async function main(): Promise<void> {
     minorBelts: minorBeltsOn,
     lookSensitivity,
     zoomSensitivity,
+    quality: qualityMode,
   };
 
   let ui!: Ui;
@@ -296,6 +336,7 @@ async function main(): Promise<void> {
     if (!system.cometsOn) p.set('comets', '0');
     if (!system.minorBeltsOn) p.set('belts', '0');
     if (controller.freeFly) p.set('fly', '1');
+    if (qualityMode !== 'auto') p.set('quality', qualityMode);
     if (getLocale() !== 'it') p.set('lang', getLocale());
     history.replaceState(null, '', `?${p.toString()}`);
   }
@@ -406,6 +447,19 @@ async function main(): Promise<void> {
       } catch {
         /* storage non disponibile */
       }
+    },
+    onQuality(mode: QualityMode) {
+      qualityMode = mode;
+      try {
+        localStorage.setItem('planetarium.quality', mode);
+      } catch {
+        /* storage non disponibile */
+      }
+      qualityLevel =
+        mode === 'auto' ? initialQualityLevel(coarsePointer, window.innerWidth) : mode;
+      applyQuality(qualityLevel);
+      scheduleUrl();
+      requestRender(true);
     },
     async onLocale(code: LocaleCode) {
       try {
@@ -612,6 +666,7 @@ async function main(): Promise<void> {
       earthDistAU,
       periodDays: orbitalPeriodDays(def),
       rotationHours: def.rotationHours ?? null,
+      obliquityDeg: def.obliquityDeg,
     });
   };
 
@@ -634,6 +689,13 @@ async function main(): Promise<void> {
       if (ok && st!.speedKmS > 0) add('dpOrbitalSpeed', `${formatNumber(st!.speedKmS)} km/s`);
       const periodMin = ok ? st!.periodMin : satellitePeriodMin(node.satDef);
       if (periodMin > 0) add('dpPeriod', fmtPeriod(periodMin / 1440));
+      const satEl = satelliteElements(node.satDef);
+      add('dpSemiMajorAxis', `${formatInt(satEl.semiMajorAxisKm)} km`);
+      add('dpEccentricity', formatValue(satEl.eccentricity));
+      add('dpInclination', `${formatValue(satEl.inclinationDeg)}°`);
+      add('dpNode', `${formatValue(satEl.raanDeg)}°`);
+      add('dpPerihelionArg', `${formatValue(satEl.argPerigeeDeg)}°`);
+      add('dpMeanAnomaly', `${formatValue(satEl.meanAnomalyDeg)}°`);
       if (ok) {
         add('dpTleAge', tf('fmtDays', { v: formatNumber(st!.tleAgeDays) }));
         add('dpEpoch', formatDateEvent(st!.epoch));
@@ -656,6 +718,11 @@ async function main(): Promise<void> {
       if (phase !== null) add('dpIllumination', `${formatNumber(phase * 100)}%`);
       const periodDays = cometPeriodDays(comet);
       if (periodDays > 0) add('dpPeriod', fmtPeriod(periodDays));
+      add('dpEccentricity', formatValue(comet.e));
+      if (periodDays > 0) add('dpSemiMajorAxis', fmtDistanceAU(cometSemimajorAU(comet)));
+      add('dpInclination', `${formatValue(comet.iDeg)}°`);
+      add('dpNode', `${formatValue(comet.nodeDeg)}°`);
+      add('dpPerihelionArg', `${formatValue(comet.omegaDeg)}°`);
       const next = nextPerihelionDate(comet, date);
       if (next) add('infoNextPerihelion', formatDateDay(next));
       ui.updateDataPanel({ name: comet.name, metrics });
@@ -710,6 +777,44 @@ async function main(): Promise<void> {
     const gravity = SURFACE_GRAVITY[def.id];
     if (gravity !== undefined) add('dpGravity', `${formatValue(gravity)} m/s²`);
 
+    const elements = orbitalElementsFor(def);
+    if (elements) {
+      const elementStart = metrics.length;
+      const axis =
+        elements.unit === 'AU'
+          ? fmtDistanceAU(elements.a)
+          : `${formatInt(elements.a)} km`;
+      add('dpSemiMajorAxis', axis);
+      add('dpEccentricity', formatValue(elements.e));
+      add('dpInclination', `${formatValue(elements.iDeg)}°`);
+      if (elements.nodeDeg !== undefined) add('dpNode', `${formatValue(elements.nodeDeg)}°`);
+      if (elements.argPeriDeg !== undefined) {
+        add('dpPerihelionArg', `${formatValue(elements.argPeriDeg)}°`);
+      }
+      if (elements.m0Deg !== undefined) {
+        add('dpMeanAnomaly', `${formatValue(elements.m0Deg)}°`);
+      }
+      for (let i = elementStart; i < metrics.length; i++) {
+        metrics[i].label += ' (J2000)';
+      }
+    }
+    if (def.poleRaDeg !== undefined && def.poleDecDeg !== undefined) {
+      add('dpNorthPole', `${formatValue(def.poleRaDeg)}°, ${formatValue(def.poleDecDeg)}°`);
+    }
+    if (def.kind !== 'star') {
+      const positions = new Map<string, { x: number; y: number; z: number }>();
+      for (const n of system.nodes.values()) {
+        if (n.satDef || n.cometDef) continue;
+        positions.set(n.def.id, n.helioEqjAU);
+      }
+      const centerId = def.kind === 'moon' && def.parent ? def.parent : 'sun';
+      const pert = dominantPerturbation(def.id, positions, centerId);
+      if (pert) {
+        const name = bodyName(pert.perturberId, getBody(pert.perturberId)?.name ?? pert.perturberId);
+        add('dpPerturbation', `${name} · ${formatSci(pert.ratio)}`);
+      }
+    }
+
     ui.updateDataPanel({ name: bodyName(def.id, def.name), metrics });
   };
 
@@ -732,7 +837,6 @@ async function main(): Promise<void> {
   let lastHud = 0;
   let lastInfo = 0;
   let firstFrame = true;
-
   function frame(now: number): void {
     rafId = 0;
     inFrame = true;
@@ -784,6 +888,19 @@ async function main(): Promise<void> {
       textures.setImage(item.file, item.tex);
     }
     renderer.render(system.scene, camera);
+
+    if (qualityMode === 'auto') {
+      const next = observeAutoQualityFrame(
+        autoQuality,
+        qualityLevel,
+        now,
+        document.hidden,
+        coarsePointer,
+      );
+      if (next) applyQuality(next);
+    } else {
+      resetAutoQualityWindow(autoQuality, now);
+    }
 
     if (firstFrame) {
       firstFrame = false;

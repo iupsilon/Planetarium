@@ -52,6 +52,7 @@ let descriptions: Record<string, string> = {};
 let numFmt = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2, useGrouping: true });
 let intFmt = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 0, useGrouping: true });
 let sigFmt = new Intl.NumberFormat('it-IT', { maximumSignificantDigits: 3, useGrouping: true });
+let sciFmt = new Intl.NumberFormat('it-IT', { maximumSignificantDigits: 2, notation: 'scientific' });
 let dateHudFmt = new Intl.DateTimeFormat('it-IT', {
   weekday: 'short',
   day: '2-digit',
@@ -82,6 +83,7 @@ function rebuildFormatters(): void {
   numFmt = new Intl.NumberFormat(loc, { maximumFractionDigits: 2, useGrouping: true });
   intFmt = new Intl.NumberFormat(loc, { maximumFractionDigits: 0, useGrouping: true });
   sigFmt = new Intl.NumberFormat(loc, { maximumSignificantDigits: 3, useGrouping: true });
+  sciFmt = new Intl.NumberFormat(loc, { maximumSignificantDigits: 2, notation: 'scientific' });
   dateHudFmt = new Intl.DateTimeFormat(loc, {
     weekday: 'short',
     day: '2-digit',
@@ -207,6 +209,7 @@ export function description(id: string, fallback: string): string {
 export const formatNumber = (v: number): string => numFmt.format(v);
 export const formatInt = (v: number): string => intFmt.format(v);
 export const formatSig = (v: number): string => sigFmt.format(v);
+export const formatSci = (v: number): string => sciFmt.format(v);
 export const formatValue = (v: number): string => (Math.abs(v) < 1 && v !== 0 ? sigFmt : numFmt).format(v);
 export const formatDateHud = (d: Date): string => `${dateHudFmt.format(d)} UTC`;
 export const formatDateEvent = (d: Date): string => `${dateEventFmt.format(d)} UTC`;

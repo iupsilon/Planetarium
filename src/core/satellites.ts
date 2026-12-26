@@ -336,6 +336,31 @@ export function satelliteStateEqj(
   };
 }
 
+/** Elementi orbitali medi ricavati dal TLE (frame TEME, epoca TLE). */
+export interface SatelliteElements {
+  semiMajorAxisKm: number;
+  eccentricity: number;
+  inclinationDeg: number;
+  raanDeg: number;
+  argPerigeeDeg: number;
+  meanAnomalyDeg: number;
+  periodMin: number;
+}
+
+export function satelliteElements(def: SatDef): SatelliteElements {
+  const cache = getSatCache(def);
+  const deg = 180 / Math.PI;
+  return {
+    semiMajorAxisKm: cache.aKm,
+    eccentricity: cache.e,
+    inclinationDeg: cache.iRad * deg,
+    raanDeg: cache.nodeRad * deg,
+    argPerigeeDeg: cache.argpRad * deg,
+    meanAnomalyDeg: cache.m0Rad * deg,
+    periodMin: cache.periodMin,
+  };
+}
+
 /** Posizione geocentrica EQJ in AU (utile ai test e alla UI). */
 export function satelliteOffsetEqjAU(def: SatDef, date: Date): Vec3 | null {
   return satellitePositionEqjAU(def, date)?.offsetEqjAU ?? null;

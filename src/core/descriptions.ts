@@ -34,4 +34,12 @@ export const DESCRIPTIONS: Record<string, string> = {
   quaoar: 'Grande oggetto della fascia di Kuiper con anello. Orbita kepleriana approssimata.',
   orcus: 'Oggetto transnettuniano in risonanza 3:2 con Nettuno. Orbita approssimata.',
   varuna: 'Grande oggetto classico della fascia di Kuiper. Orbita kepleriana approssimata.',
+  apophis: 'Asteroide near-Earth con orbita di ~1 anno, obiettivo della missione OSIRIS-APEX. Orbita approssimata.',
+  itokawa: 'Piccolo asteroide near-Earth di tipo S, campionato dalla sonda Hayabusa. Orbita approssimata.',
+  ryugu: 'Asteroide near-Earth carbonioso, campionato dalla missione Hayabusa2. Orbita approssimata.',
+  mathilde: 'Grande asteroide carbonioso della fascia principale, visitato da NEAR Shoemaker. Orbita approssimata.',
+  eunomia: 'Uno dei maggiori asteroidi della fascia principale, di tipo S. Orbita approssimata.',
+  sedna: 'Oggetto transnettuniano distante su un orbita molto eccentrica. Orbita approssimata.',
+  gonggong: 'Grande oggetto transnettuniano in risonanza 3:10 con Nettuno. Orbita approssimata.',
+  salacia: 'Grande oggetto transnettuniano binario con il satellite Actaea. Orbita approssimata.',
 };
